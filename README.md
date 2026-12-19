@@ -30,7 +30,7 @@ Vox taps the Windows audio engine directly (WASAPI loopback), so it hears exactl
 - **Tray + global hotkey** — `Ctrl+Alt+Space` starts/stops from any app; the tray menu mirrors it.
 - **Mini overlay** — an always-on-top two-line window for watching a call while you work elsewhere.
 - **Window memory** — position, size, maximised state, always-on-top and overlay preference persist.
-- **Quiet motion** — window fades in/out, menus and combo popups fade, buttons dip on press, and the transcript scrolls smoothly. Live captions now type **one word at a time** (60 ms cadence, faster only when the ASR backlog grows); each word fades in over 300 ms, and a finished line warms from muted grey to full white **in place** instead of being replaced. **Reduce motion** disables every effect.
+- **Quiet motion** — window fades in/out, menus and combo popups fade, buttons dip on press, and the transcript scrolls smoothly. Live captions now type **one word at a time** (60 ms cadence, faster only when the ASR backlog grows); each word fades in over 300 ms, and a finished line warms from muted grey to full white **in place** instead of being replaced. When the recogniser revises a word, only that span is patched — the line never restarts from the beginning. **Reduce motion** disables every effect.
 - **Persistent errors** — an inline banner with Retry, Details and Open log instead of a vanishing toast. Full tracebacks go to `%APPDATA%\Vox\vox.log`.
 - **Comfort** — higher-contrast secondary text, visible focus rings, and a Reduce motion switch in the menu.
 

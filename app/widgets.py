@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections import deque
 
@@ -829,62 +830,52 @@ class TranscriptView(QTextEdit):
 
     def _reconcile_live(self, new_text: str, allow_shrink: bool) -> None:
         visible = self._partial_text
+        if not visible:
+            self._queue_pending(new_text)
+            return
+        if new_text == visible:
+            return
         if new_text.startswith(visible):
             self._queue_pending(new_text[len(visible) :])
             return
-        if allow_shrink and visible.startswith(new_text):
-            self._reveal_timer.stop()
-            self._stop_token_anims(finalize=False)
-            cursor = QTextCursor(self.document())
-            cursor.setPosition(self._live_start_pos + len(new_text))
-            cursor.movePosition(
-                QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor
-            )
-            cursor.removeSelectedText()
-            self._partial_text = new_text
-            self._queue_pending("")
-            self._paint_solid(
-                self._live_start_pos, len(self._partial_text), self._partial_color
-            )
+        if not allow_shrink and visible.startswith(new_text):
+            # A transiently shorter partial must not erase words already shown.
             return
-        common = self._common_prefix(visible, new_text)
-        suffix = self._common_suffix(visible, new_text, common)
+
+        matcher = difflib.SequenceMatcher(None, visible, new_text, autojunk=False)
+        if not allow_shrink and len(visible) >= 12 and matcher.ratio() < 0.55:
+            # The model is rewriting the sentence, not extending it. Keep the
+            # stable text and wait for the final result instead of flickering.
+            return
+
         self._reveal_timer.stop()
         self._stop_token_anims(finalize=False)
 
-        if suffix > 0:
-            # Punctuation or a word changed in the middle: edit only that span
-            # and keep the already-typed tail untouched.
-            start = self._live_start_pos + common
-            end = self._live_start_pos + len(visible) - suffix
+        # Apply only the changed spans, from the end backwards so earlier
+        # positions remain valid. This never retypes the untouched tail.
+        for tag, i1, i2, j1, j2 in reversed(matcher.get_opcodes()):
+            if tag == "equal":
+                continue
             cursor = QTextCursor(self.document())
-            cursor.setPosition(start)
-            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            cursor.setPosition(self._live_start_pos + i1)
+            cursor.setPosition(
+                self._live_start_pos + i2, QTextCursor.MoveMode.KeepAnchor
+            )
             cursor.removeSelectedText()
-            middle = new_text[common : len(new_text) - suffix]
-            if middle:
+            if j1 != j2:
                 cursor = QTextCursor(self.document())
-                cursor.setPosition(start)
-                cursor.insertText(middle, self._partial_fmt)
-            self._partial_text = new_text
-            self._live_pending = ""
-            self._format_live_block()
-            self._paint_solid(
-                self._live_start_pos, len(self._partial_text), self._partial_color
-            )
-            return
+                cursor.setPosition(self._live_start_pos + i1)
+                cursor.insertText(new_text[j1:j2], self._partial_fmt)
 
-        cursor = QTextCursor(self.document())
-        cursor.setPosition(self._live_start_pos + common)
-        cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
-        cursor.removeSelectedText()
-        self._partial_text = visible[:common]
-        self._queue_pending(new_text[common:])
+        self._partial_text = new_text
+        self._live_pending = ""
         self._format_live_block()
-        if self._partial_text:
-            self._paint_solid(
-                self._live_start_pos, len(self._partial_text), self._partial_color
-            )
+        self._paint_solid(
+            self._live_start_pos, len(self._partial_text), self._partial_color
+        )
+        if self._stick:
+            self._to_bottom()
+        self.changed.emit()
 
     def set_partial(self, text: str, start: float = 0.0) -> None:
         text = text.strip()
@@ -943,24 +934,25 @@ class TranscriptView(QTextEdit):
     def _commit_live(self, text: str, start: float) -> None:
         self._reveal_timer.stop()
         self._flush_pending()
-        visible = self._partial_text
-        common = self._common_prefix(visible, text)
-        if common < len(visible):
-            self._stop_token_anims(finalize=False)
+        self._stop_token_anims(finalize=False)
+
+        matcher = difflib.SequenceMatcher(
+            None, self._partial_text, text, autojunk=False
+        )
+        for tag, i1, i2, j1, j2 in reversed(matcher.get_opcodes()):
+            if tag == "equal":
+                continue
             cursor = QTextCursor(self.document())
-            cursor.setPosition(self._live_start_pos + common)
-            cursor.movePosition(
-                QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor
+            cursor.setPosition(self._live_start_pos + i1)
+            cursor.setPosition(
+                self._live_start_pos + i2, QTextCursor.MoveMode.KeepAnchor
             )
             cursor.removeSelectedText()
-            visible = visible[:common]
-            self._partial_text = visible
-        if len(visible) < len(text):
-            cursor = QTextCursor(self.document())
-            cursor.movePosition(QTextCursor.MoveOperation.End)
-            cursor.insertText(text[len(visible) :], self._final_fmt)
-            self._partial_text = text
-        self._stop_token_anims(finalize=False)
+            if j1 != j2:
+                cursor = QTextCursor(self.document())
+                cursor.setPosition(self._live_start_pos + i1)
+                cursor.insertText(text[j1:j2], self._partial_fmt)
+        self._partial_text = text
 
         text_start = self._live_start_pos
         if self._timestamps:

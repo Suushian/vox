@@ -35,7 +35,7 @@ The build is unsigned, so Windows SmartScreen may show a warning: **More info �
 ![Search and live transcription](docs/preview-search.png)
 
 - **Model manager** — download, pause, resume, or delete models inside the app, with live progress, speed, ETA, free-space checks, and a Persian-recommended badge.
-- **Live word-by-word typing** — 60 ms cadence, 300 ms word fade, in-place line commits, smooth follow scrolling.
+- **Live word-by-word typing** — 45 ms cadence (28 ms when a backlog builds), 240 ms word fade, in-place line commits, smooth follow scrolling.
 - **Search** — `Ctrl+F` opens a find bar with match count, next/previous, and highlighted hits.
 - **Paragraph actions** — hover a finished paragraph for **Copy** and **Edit**; corrections become part of the transcript you export.
 - **Undo and export** — `Ctrl+Z` restores a cleared transcript; export plain text or `.srt` subtitles from the `⋯` menu.

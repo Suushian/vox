@@ -502,7 +502,7 @@ class TranscriptView(QTextEdit):
         self._pending_commit: tuple[str, float] | None = None
         self._partial_color = QColor("#8F959E")
         self._reveal_timer = QTimer(self)
-        self._reveal_timer.setInterval(55)
+        self._reveal_timer.setInterval(45)
         self._reveal_timer.timeout.connect(self._reveal_tick)
         self._caret_on = True
         self._caret_timer = QTimer(self)
@@ -623,7 +623,7 @@ class TranscriptView(QTextEdit):
             return
         base = QColor(self._partial_color)
         animation = QVariantAnimation(self)
-        animation.setDuration(300)
+        animation.setDuration(240)
         animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         animation.setStartValue(0.0)
         animation.setEndValue(1.0)
@@ -759,11 +759,11 @@ class TranscriptView(QTextEdit):
     def _set_reveal_speed(self) -> None:
         words = len(self._live_pending.split())
         if words > 20:
-            self._reveal_timer.setInterval(22)
+            self._reveal_timer.setInterval(18)
         elif words > 10:
-            self._reveal_timer.setInterval(35)
+            self._reveal_timer.setInterval(28)
         else:
-            self._reveal_timer.setInterval(60)
+            self._reveal_timer.setInterval(45)
 
     def _next_chunk(self) -> str:
         pending = self._live_pending

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import math
+from pathlib import Path
 import os
 import re
 import threading
@@ -141,7 +142,9 @@ class Engine(threading.Thread):
         os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
         os.environ.setdefault("KMP_WARNINGS", "0")
 
-        cached = any(models_dir().glob(f"models--*faster-whisper-{self._model_name}*"))
+        cached = Path(self._model_name).is_dir() or any(
+            models_dir().glob(f"models--*faster-whisper-{self._model_name}*")
+        )
         if not cached:
             self._on_status("loading", "Downloading model — first run only")
 

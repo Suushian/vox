@@ -11,6 +11,7 @@ from pathlib import Path
 APP_NAME = "Vox"
 APP_TITLE = "Vox — Live transcription"
 VERSION = "1.1.0"
+BUILD = "r3"
 
 # Model choices surfaced in the UI. Bigger = more accurate, slower.
 MODELS: list[tuple[str, str]] = [
@@ -81,6 +82,15 @@ class Settings:
     auto_scroll: bool = True
     silence_ms: int = 600           # pause that closes a segment
     max_segment_s: float = 18.0     # hard cut for continuous speech
+
+    window_x: int = -1
+    window_y: int = -1
+    window_w: int = 1000
+    window_h: int = 720
+    maximized: bool = False
+    always_on_top: bool = False
+    mini_overlay: bool = False
+    reduced_motion: bool = False
 
     # ---------------------------------------------------------------- storage
     @classmethod

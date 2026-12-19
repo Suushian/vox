@@ -2,8 +2,6 @@
 
 **Real-time transcription of anything playing on your Windows PC — on-device, with a deliberately quiet interface.**
 
-**Download (Windows x64):** [Vox 1.1.0 portable build](https://github.com/Suushian/vox/releases/latest) — unzip and run `Vox.exe`.
-
 Vox taps the Windows audio engine directly (WASAPI loopback), so it hears exactly what your speakers hear: calls, videos, streams, voice notes, anything. Speech is transcribed locally by [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and types itself into a clean, copy-ready panel. Nothing leaves the machine.
 
 ![Vox interface](docs/preview.png)
@@ -20,6 +18,23 @@ Vox taps the Windows audio engine directly (WASAPI loopback), so it hears exactl
 - **Copy-paste throughout** — select any text with the mouse (`Ctrl+C`), copy everything (`Ctrl+Shift+C`), or use the Copy button and right-click menu. Plain text lands on the clipboard, ready for any editor.
 - **Ultra-minimal UI** — frameless dark window, one accent colour, no menus to learn. Model and output device are the only two choices you ever make.
 - **Ships as a folder-build `.exe`** — one `build_exe.bat` run produces `dist\Vox\Vox.exe`.
+
+## Desktop experience (r3)
+
+![Search and live transcription](docs/preview-search.png)
+
+- **Model manager** — download, pause/cancel, resume and delete models from inside the app, with real progress, speed, ETA and a free-space check. Persian-recommended models are marked.
+- **Search** — `Ctrl+F` opens an in-line find bar with match count, next/previous and highlighted hits.
+- **Paragraph actions** — hover a committed paragraph for Copy and Edit. Corrections are what you export.
+- **Undo & export** — `Ctrl+Z` restores a cleared transcript; export plain text or `.srt` subtitles from the menu.
+- **Tray + global hotkey** — `Ctrl+Alt+Space` starts/stops from any app; the tray menu mirrors it.
+- **Mini overlay** — an always-on-top two-line window for watching a call while you work elsewhere.
+- **Window memory** — position, size, maximised state, always-on-top and overlay preference persist.
+- **Quiet motion** — breathing live indicator, slow card glow, toast slide, button pulse; 120–220 ms, no bounce.
+- **Persistent errors** — an inline banner with Retry, Details and Open log instead of a vanishing toast. Full tracebacks go to `%APPDATA%\Vox\vox.log`.
+- **Comfort** — higher-contrast secondary text, visible focus rings, and a Reduce motion switch in the menu.
+
+![Model manager](docs/preview-models.png)
 
 ## Requirements
 
@@ -142,7 +157,10 @@ energy VAD  ──►  utterance segmentation (0.6 s pause closes a segment)
 
 - `app/audio.py` — device enumeration and the loopback capture thread.
 - `app/engine.py` — segmenter (VAD + chunking) and the Whisper worker.
-- `app/widgets.py` — framed window parts, level meter, animated transcript view.
+- `app/models.py` — model storage, resumable downloads, free-space checks.
+- `app/dialogs.py` — model manager and paragraph editor.
+- `app/hotkey.py` — Windows global hotkey (Ctrl+Alt+Space).
+- `app/widgets.py` — framed window parts, level meter, search, banner, overlay, transcript view.
 - `app/window.py` — layout, state machine, shortcuts, session lifecycle.
 - `app/theme.py` — palette and stylesheet.
 

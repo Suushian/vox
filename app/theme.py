@@ -11,9 +11,9 @@ BORDER = "#1F2228"
 BORDER_2 = "#2C3038"
 
 TEXT = "#E9EBEE"
-TEXT_DIM = "#8B9199"
-MUTED = "#6A7078"
-FAINT = "#464B53"
+TEXT_DIM = "#A3A9B2"
+MUTED = "#8B9199"
+FAINT = "#5E646D"
 
 ACCENT = "#C9F26B"
 ACCENT_HI = "#DCFF92"
@@ -57,7 +57,7 @@ QLabel#version { font-size: 11px; color: @FAINT@; }
 QLabel#status { font-size: 12px; font-weight: 500; color: @TEXT_DIM@; }
 QLabel#sectionLabel { color: @FAINT@; }
 QLabel#stat { font-size: 12px; color: @MUTED@; }
-QLabel#hint { font-size: 12px; color: @MUTED@; }
+QLabel#hint { font-size: 12px; color: @TEXT_DIM@; }
 
 QFrame#hairline { background: @BORDER@; border: none; }
 
@@ -204,6 +204,151 @@ QToolTip {
 }
 
 QSizeGrip { background: transparent; width: 14px; height: 14px; }
+
+QFrame#shell[maximized="true"] { border-radius: 0px; }
+
+/* ------------------------------------------------------------ focus rings */
+QComboBox:focus { border-color: @ACCENT_LO@; }
+QPushButton#ghost:focus { border-color: @ACCENT_LO@; color: @TEXT@; }
+QPushButton#primary:focus { border-color: #FFFFFF; }
+QLineEdit:focus { border-color: @ACCENT_LO@; }
+
+/* ------------------------------------------------------------- hover acts */
+QPushButton#hoverAction {
+    background: rgba(24, 27, 33, 235);
+    border: 1px solid #333842;
+    border-radius: 6px;
+    color: @TEXT_DIM@;
+    font-size: 10px;
+    padding: 0;
+}
+QPushButton#hoverAction:hover { color: @TEXT@; border-color: #4B515C; }
+
+/* ----------------------------------------------------------------- search */
+QFrame#searchBar {
+    background: @SURFACE_2@;
+    border: 1px solid @BORDER_2@;
+    border-radius: 10px;
+}
+QLineEdit#searchEdit {
+    background: transparent;
+    border: none;
+    color: @TEXT@;
+    font-size: 12px;
+    padding: 0 4px;
+    selection-background-color: #3B4A22;
+    selection-color: #F2FFDA;
+}
+QLabel#searchCount { color: @MUTED@; font-size: 11px; }
+QPushButton#searchButton {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: @MUTED@;
+    font-size: 12px;
+    padding: 0;
+}
+QPushButton#searchButton:hover { background: @SURFACE_3@; color: @TEXT@; }
+
+/* ----------------------------------------------------------------- banner */
+QFrame#banner {
+    background: #1A1612;
+    border-top: 1px solid #2E2820;
+    border-bottom: 1px solid #2E2820;
+}
+QLabel#bannerText { color: #D8C7B2; font-size: 12px; }
+QProgressBar#bannerProgress {
+    background: #2A241E;
+    border: none;
+    border-radius: 3px;
+    height: 6px;
+}
+QProgressBar#bannerProgress::chunk { background: @ACCENT@; border-radius: 3px; }
+QPushButton#bannerAction {
+    background: transparent;
+    border: 1px solid #3A3228;
+    border-radius: 7px;
+    color: #E9D9C4;
+    font-size: 11px;
+    padding: 0 10px;
+    height: 26px;
+}
+QPushButton#bannerAction:hover { background: #241E18; border-color: #4A3E30; }
+QPushButton#bannerClose {
+    background: transparent;
+    border: none;
+    color: #7A6A5A;
+    font-size: 11px;
+    padding: 0;
+}
+QPushButton#bannerClose:hover { color: @TEXT@; }
+
+/* ------------------------------------------------------------- mini window */
+QFrame#miniShell {
+    background: rgba(11, 12, 15, 242);
+    border: 1px solid @BORDER_2@;
+    border-radius: 12px;
+}
+QLabel#miniTitle { color: @FAINT@; font-size: 9px; font-weight: 600; }
+QLabel#miniFinal { color: @TEXT@; font-size: 13px; }
+QLabel#miniPartial { color: @MUTED@; font-size: 12px; font-style: italic; }
+QPushButton#miniClose {
+    background: transparent;
+    border: none;
+    color: @FAINT@;
+    font-size: 11px;
+    padding: 0;
+}
+QPushButton#miniClose:hover { color: @TEXT@; }
+
+/* --------------------------------------------------------------- dialogs */
+QDialog { background: @BG@; }
+QLabel#dialogTitle { color: @TEXT@; font-size: 16px; font-weight: 600; }
+QLabel#dialogSubtitle { color: @MUTED@; font-size: 12px; }
+QFrame#modelRow {
+    background: @SURFACE@;
+    border: 1px solid @BORDER@;
+    border-radius: 10px;
+}
+QLabel#modelName { color: @TEXT@; font-size: 13px; font-weight: 600; }
+QLabel#modelMeta { color: @MUTED@; font-size: 11px; }
+QLabel#badge {
+    color: @ACCENT@;
+    border: 1px solid #38471F;
+    border-radius: 5px;
+    font-size: 9px;
+    font-weight: 600;
+    padding: 0 6px;
+}
+QPushButton#modelAction {
+    background: transparent;
+    border: 1px solid @BORDER_2@;
+    border-radius: 7px;
+    color: @TEXT_DIM@;
+    font-size: 11px;
+    padding: 0 10px;
+}
+QPushButton#modelAction:hover { background: @SURFACE_3@; color: @TEXT@; }
+QPushButton#modelAction:disabled { color: @FAINT@; border-color: @BORDER@; }
+QProgressBar#modelProgress {
+    background: #23262C;
+    border: none;
+    border-radius: 3px;
+}
+QProgressBar#modelProgress::chunk { background: @ACCENT@; border-radius: 3px; }
+QScrollArea#modelScroll { background: transparent; border: none; }
+QScrollArea#modelScroll > QWidget > QWidget { background: transparent; }
+QTextEdit#editArea {
+    background: @SURFACE@;
+    border: 1px solid @BORDER@;
+    border-radius: 10px;
+    color: @TEXT@;
+    padding: 10px;
+    font-size: 14px;
+    selection-background-color: #3B4A22;
+}
+
+
 
 QLabel#toast {
     background: #1D2027;

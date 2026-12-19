@@ -27,11 +27,16 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QPushButton,
     QFrame,
     QGraphicsOpacityEffect,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListView,
+    QProgressBar,
     QTextEdit,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -82,20 +87,44 @@ class StatusDot(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._color = QColor(theme.FAINT)
+        self._pulsing = False
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(50)
+        self._timer.timeout.connect(self._tick)
         self.setFixedSize(10, 10)
 
     def set_color(self, color: str) -> None:
         self._color = QColor(color)
         self.update()
 
+    def set_pulsing(self, pulsing: bool, animated: bool = True) -> None:
+        self._pulsing = pulsing
+        self._phase = 0.0
+        if pulsing and animated:
+            self._timer.start()
+        else:
+            self._timer.stop()
+            self.update()
+
+    def _tick(self) -> None:
+        import math
+
+        self._phase = (self._phase + 0.11) % (2 * math.pi)
+        self.update()
+
     def paintEvent(self, _event) -> None:  # noqa: N802
+        import math
+
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pulse = 0.5 + 0.5 * math.sin(self._phase) if self._pulsing else 0.0
         glow = QColor(self._color)
-        glow.setAlpha(48)
+        glow.setAlpha(int(30 + 55 * pulse))
+        radius = 10 + 3 * pulse
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(glow)
-        p.drawEllipse(QRectF(0, 0, 10, 10))
+        p.drawEllipse(QRectF((10 - radius) / 2, (10 - radius) / 2, radius, radius))
         p.setBrush(self._color)
         p.drawEllipse(QRectF(2.6, 2.6, 4.8, 4.8))
         p.end()
@@ -204,13 +233,21 @@ class Toast(QLabel):
         self.setGraphicsEffect(self._effect)
 
         self._fade = QPropertyAnimation(self._effect, b"opacity", self)
-        self._fade.setDuration(160)
+        self._fade.setDuration(180)
         self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._fade.finished.connect(self._on_fade_finished)
+
+        self._slide = QPropertyAnimation(self, b"pos", self)
+        self._slide.setDuration(200)
+        self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._dismiss)
+        self._animated = True
+
+    def set_animated(self, animated: bool) -> None:
+        self._animated = animated
 
     def show_message(self, text: str, msec: int = 1700) -> None:
         parent = self.parentWidget()
@@ -228,6 +265,16 @@ class Toast(QLabel):
         )
         self.raise_()
         self.show()
+        if not self._animated:
+            self._effect.setOpacity(1.0)
+            self._timer.start(msec)
+            return
+        target = self.pos()
+        self.move(target.x(), target.y() + 10)
+        self._slide.stop()
+        self._slide.setStartValue(self.pos())
+        self._slide.setEndValue(target)
+        self._slide.start()
         self._fade.stop()
         self._fade.setStartValue(self._effect.opacity())
         self._fade.setEndValue(1.0)
@@ -235,6 +282,10 @@ class Toast(QLabel):
         self._timer.start(msec)
 
     def _dismiss(self) -> None:
+        if not self._animated:
+            self._effect.setOpacity(0.0)
+            self.hide()
+            return
         self._fade.stop()
         self._fade.setStartValue(self._effect.opacity())
         self._fade.setEndValue(0.0)
@@ -259,6 +310,8 @@ class TranscriptView(QTextEdit):
 
     copied = Signal(str)
     changed = Signal()
+    block_copied = Signal(str)
+    block_edit_requested = Signal(int, str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -278,6 +331,19 @@ class TranscriptView(QTextEdit):
         self.viewport().setAutoFillBackground(False)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
+        self.setMouseTracking(True)
+
+        self._hover_copy = QPushButton("Copy", self.viewport())
+        self._hover_edit = QPushButton("Edit", self.viewport())
+        for button in (self._hover_copy, self._hover_edit):
+            button.setObjectName("hoverAction")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setFixedHeight(22)
+            button.hide()
+        self._hover_copy.clicked.connect(self._copy_hovered)
+        self._hover_edit.clicked.connect(self._edit_hovered)
+        self._hover_index = -1
+        self._hover_side = "right"
 
         self._font_size = 17
         self._timestamps = False
@@ -460,7 +526,7 @@ class TranscriptView(QTextEdit):
             )
             # Persian and Arabic scripts need more leading than Latin text.
             fmt.setLineHeight(184 if rtl else 158, height)
-            fmt.setTopMargin(0 if block.blockNumber() == 0 else 15)
+            fmt.setTopMargin(0 if block.blockNumber() == 0 else 18)
             cursor = QTextCursor(block)
             cursor.setBlockFormat(fmt)
             block = block.next()
@@ -514,6 +580,74 @@ class TranscriptView(QTextEdit):
             self.copied.emit(text)
         return text
 
+    # ------------------------------------------------------------- interaction
+    def blocks(self) -> list[tuple[str, float]]:
+        return list(self._blocks)
+
+    def partial_state(self) -> tuple[str, float] | None:
+        if self._partial_active and self._partial_text:
+            return self._partial_text, self._partial_from
+        return None
+
+    def restore(self, blocks: list[tuple[str, float]], partial: tuple[str, float] | None = None) -> None:
+        self._committed_len = 0
+        self._partial_active = False
+        self._partial_text = ""
+        self._blocks = []
+        super().clear()
+        for text, start in blocks:
+            self.add_final(text, start)
+        if partial:
+            self.set_partial(*partial)
+        self._after_change()
+
+    def update_block(self, index: int, text: str) -> None:
+        if 0 <= index < len(self._blocks):
+            _, start = self._blocks[index]
+            self._blocks[index] = (text.strip(), start)
+            self.restore(self._blocks, self.partial_state())
+
+    def _hide_hover(self) -> None:
+        self._hover_copy.hide()
+        self._hover_edit.hide()
+        self._hover_index = -1
+
+    def _copy_hovered(self) -> None:
+        if 0 <= self._hover_index < len(self._blocks):
+            self.block_copied.emit(self._blocks[self._hover_index][0])
+        self._hide_hover()
+
+    def _edit_hovered(self) -> None:
+        if 0 <= self._hover_index < len(self._blocks):
+            text, _ = self._blocks[self._hover_index]
+            self.block_edit_requested.emit(self._hover_index, text)
+        self._hide_hover()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        super().mouseMoveEvent(event)
+        block = self.cursorForPosition(event.position().toPoint()).block()
+        index = block.blockNumber()
+        if index < 0 or index >= len(self._blocks):
+            self._hide_hover()
+            return
+        self._hover_index = index
+        rect = self.cursorRect(QTextCursor(block))
+        text = self._blocks[index][0]
+        rtl = bool(_RTL_CHARS.search(text))
+        width = 92
+        x = 8 if rtl else max(8, self.viewport().width() - width - 10)
+        y = max(2, rect.top() - 1)
+        self._hover_copy.setGeometry(x, y, 44, 22)
+        self._hover_edit.setGeometry(x + 48, y, 44, 22)
+        self._hover_copy.show()
+        self._hover_edit.show()
+        self._hover_copy.raise_()
+        self._hover_edit.raise_()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self._hide_hover()
+
     # ------------------------------------------------------------------- menu
     def _menu(self, pos) -> None:
         from PySide6.QtWidgets import QMenu
@@ -533,3 +667,258 @@ class TranscriptView(QTextEdit):
         act_clear.setEnabled(bool(self.plain_text()))
         act_clear.triggered.connect(self.clear_transcript)
         menu.exec(self.mapToGlobal(pos))
+
+# --------------------------------------------------------------------- search
+class SearchBar(QFrame):
+    """Small in-card find bar with match count."""
+
+    query_changed = Signal(str)
+    next_requested = Signal()
+    previous_requested = Signal()
+    closed = Signal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("searchBar")
+        self.setFixedHeight(40)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 4, 6, 4)
+        layout.setSpacing(6)
+
+        self.edit = QLineEdit()
+        self.edit.setObjectName("searchEdit")
+        self.edit.setPlaceholderText("Search transcript")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.textChanged.connect(lambda text: self.query_changed.emit(text))
+        self.edit.returnPressed.connect(self.next_requested.emit)
+
+        self.count = QLabel("")
+        self.count.setObjectName("searchCount")
+        self.count.setMinimumWidth(54)
+        self.count.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        prev = QPushButton("↑")
+        nxt = QPushButton("↓")
+        close = QPushButton("✕")
+        for button, tip in ((prev, "Previous match"), (nxt, "Next match"), (close, "Close")):
+            button.setObjectName("searchButton")
+            button.setFixedSize(26, 26)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip(tip)
+        prev.clicked.connect(self.previous_requested.emit)
+        nxt.clicked.connect(self.next_requested.emit)
+        close.clicked.connect(self.close_bar)
+
+        layout.addWidget(self.edit, 1)
+        layout.addWidget(self.count)
+        layout.addWidget(prev)
+        layout.addWidget(nxt)
+        layout.addWidget(close)
+        self.hide()
+
+    def open(self) -> None:
+        self.show()
+        self.raise_()
+        self.edit.setFocus()
+        self.edit.selectAll()
+
+    def close_bar(self) -> None:
+        self.hide()
+        self.closed.emit()
+
+    def set_count(self, current: int, total: int) -> None:
+        self.count.setText("" if total == 0 else f"{current}/{total}")
+
+
+# --------------------------------------------------------------------- banner
+class Banner(QFrame):
+    """Persistent, actionable message strip (errors, downloads)."""
+
+    retry_requested = Signal()
+    details_requested = Signal()
+    dismissed = Signal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("banner")
+        self.setMaximumHeight(0)
+        self._expanded = False
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(14, 6, 8, 6)
+        layout.setSpacing(10)
+
+        self._message = QLabel("")
+        self._message.setObjectName("bannerText")
+        self._message.setWordWrap(True)
+
+        self._progress = QProgressBar()
+        self._progress.setObjectName("bannerProgress")
+        self._progress.setTextVisible(False)
+        self._progress.setFixedWidth(150)
+        self._progress.hide()
+
+        self._retry = QPushButton("Retry")
+        self._retry.setObjectName("bannerAction")
+        self._retry.clicked.connect(self.retry_requested.emit)
+        self._details = QPushButton("Details")
+        self._details.setObjectName("bannerAction")
+        self._details.clicked.connect(self.details_requested.emit)
+        self._close = QPushButton("✕")
+        self._close.setObjectName("bannerClose")
+        self._close.setFixedSize(24, 24)
+        self._close.clicked.connect(self.hide_banner)
+
+        layout.addWidget(self._message, 1)
+        layout.addWidget(self._progress)
+        layout.addWidget(self._retry)
+        layout.addWidget(self._details)
+        layout.addWidget(self._close)
+        self.hide()
+
+    def _animate(self, height: int) -> None:
+        self.setMaximumHeight(height)
+        self.show()
+
+    def show_error(self, message: str) -> None:
+        self._progress.hide()
+        self._retry.show()
+        self._details.show()
+        self._message.setText(message)
+        self._animate(60)
+
+    def show_progress(self, message: str, percent: int) -> None:
+        self._progress.show()
+        self._retry.hide()
+        self._details.hide()
+        self._message.setText(message)
+        self._progress.setValue(max(0, min(100, percent)))
+        self._animate(60)
+
+    def hide_banner(self) -> None:
+        self.setMaximumHeight(0)
+        self.hide()
+        self.dismissed.emit()
+
+
+# ------------------------------------------------------------------ mini view
+class MiniOverlay(QWidget):
+    """Always-on-top two-line companion window."""
+
+    closed = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Vox — live")
+        self.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.resize(500, 132)
+        self._drag = None
+
+        shell = QFrame(self)
+        shell.setObjectName("miniShell")
+        shell.setGeometry(0, 0, 500, 132)
+        self._shell = shell
+
+        layout = QVBoxLayout(shell)
+        layout.setContentsMargins(16, 10, 12, 12)
+        layout.setSpacing(4)
+
+        header = QHBoxLayout()
+        mark = Mark(14)
+        title = QLabel("VOX · LIVE")
+        title.setObjectName("miniTitle")
+        close = QPushButton("✕")
+        close.setObjectName("miniClose")
+        close.setFixedSize(20, 20)
+        close.clicked.connect(self.close_overlay)
+        header.addWidget(mark)
+        header.addSpacing(6)
+        header.addWidget(title)
+        header.addStretch(1)
+        header.addWidget(close)
+
+        self._final = QLabel("")
+        self._final.setObjectName("miniFinal")
+        self._final.setWordWrap(True)
+        self._partial = QLabel("")
+        self._partial.setObjectName("miniPartial")
+        self._partial.setWordWrap(True)
+
+        layout.addLayout(header)
+        layout.addWidget(self._final, 1)
+        layout.addWidget(self._partial, 1)
+
+    def update_text(self, final: str, partial: str) -> None:
+        self._final.setText(final)
+        self._partial.setText(partial)
+
+    def close_overlay(self) -> None:
+        self.hide()
+        self.closed.emit()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drag is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.move(event.globalPosition().toPoint() - self._drag)
+
+    def mouseReleaseEvent(self, _event) -> None:  # noqa: N802
+        self._drag = None
+
+
+# ------------------------------------------------------------------ live card
+class CardFrame(QFrame):
+    """Card with a slow accent breathing border while listening."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("card")
+        self._live = False
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(60)
+        self._timer.timeout.connect(self._tick)
+
+    def set_live(self, live: bool, animated: bool = True) -> None:
+        self._live = live
+        if live and animated:
+            self._timer.start()
+        else:
+            self._timer.stop()
+            self._phase = 0.0
+            self.update()
+
+    def _tick(self) -> None:
+        self._phase = (self._phase + 0.07) % 6.28318
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        import math
+
+        super().paintEvent(event)
+        if not self._live:
+            return
+        pulse = 0.5 + 0.5 * math.sin(self._phase)
+        start = QColor(theme.BORDER)
+        end = QColor("#39481E")
+        color = QColor(
+            int(start.red() + (end.red() - start.red()) * pulse),
+            int(start.green() + (end.green() - start.green()) * pulse),
+            int(start.blue() + (end.blue() - start.blue()) * pulse),
+        )
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(color)
+        pen.setWidth(1)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 12, 12)
+        painter.end()

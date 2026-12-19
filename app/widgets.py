@@ -213,7 +213,14 @@ class Toast(QLabel):
         self._timer.timeout.connect(self._dismiss)
 
     def show_message(self, text: str, msec: int = 1700) -> None:
-        self.setText(text)
+        parent = self.parentWidget()
+        limit = min(560, max(300, parent.width() - 48)) if parent is not None else 560
+        self.setWordWrap(True)
+        self.setMaximumWidth(limit)
+        self.setMinimumWidth(min(360, limit))
+        # Let unbroken paths / tracebacks wrap instead of stretching off-screen.
+        display = re.sub(r"(\S{36})", "\\1\u200b", text)
+        self.setText(display)
         self.adjustSize()
         self.move(
             max(12, (self.parentWidget().width() - self.width()) // 2),
@@ -337,7 +344,8 @@ class TranscriptView(QTextEdit):
 
     # --------------------------------------------------------------- mutation
     def _partial_start(self) -> int:
-        return self._committed_len
+        last = max(0, self.document().characterCount() - 1)
+        return min(max(0, self._committed_len), last)
 
     def _strip_partial(self) -> None:
         if not self._partial_active:

@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPalette
 from PySide6.QtWidgets import QApplication
 
 from app import config, theme
+from app.log import install_excepthook, log
 from app.window import MainWindow
 
 
@@ -52,6 +53,7 @@ def _palette() -> QPalette:
 
 
 def main() -> int:
+    install_excepthook()
     _set_windows_app_id()
 
     app = QApplication(sys.argv)
@@ -68,6 +70,7 @@ def main() -> int:
     if icon_path.exists():
         app.setWindowIcon(QIcon(str(icon_path)))
 
+    log(f"Starting Vox {config.VERSION}")
     window = MainWindow()
     screen = app.primaryScreen()
     if screen is not None:

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import audio, config, engine, theme, widgets
+from app.log import log
 from app.config import Settings
 
 
@@ -81,6 +82,10 @@ class MainWindow(QWidget):
         self._clock.setInterval(500)
         self._clock.timeout.connect(self._tick_clock)
 
+        self._watchdog = QTimer(self)
+        self._watchdog.setInterval(1000)
+        self._watchdog.timeout.connect(self._watch_session)
+
         self.setWindowTitle(config.APP_TITLE)
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -95,6 +100,7 @@ class MainWindow(QWidget):
         self.refresh_devices()
         self._update_idle_hint()
         self._update_stats()
+        self._watchdog.start()
 
     # ------------------------------------------------------------------ layout
     def _build(self) -> None:
@@ -465,6 +471,9 @@ class MainWindow(QWidget):
     # ----------------------------------------------------------------- session
     def _toggle(self) -> None:
         if self._running:
+            # Ignore the second click of a double-click on "Start".
+            if time.monotonic() - self._started_at < 0.5:
+                return
             self._stop_session()
         else:
             self._start_session()
@@ -486,66 +495,123 @@ class MainWindow(QWidget):
         self._started_at = time.monotonic()
         self._clock_label.setText("00:00")
         self._set_state("starting", "Preparing model")
+        self._set_running_ui(True)
+        log(f"Session starting: model={model} device={device!r} language={self.settings.language}")
 
-        self._start_btn.setText("Stop listening")
-        self._start_btn.setProperty("state", "stop")
-        self._restyle(self._start_btn)
-        self._device_select.setEnabled(False)
-        self._model_select.setEnabled(False)
-        self._language_select.setEnabled(False)
-        self._refresh_btn.setEnabled(False)
-        self._meter.set_active(True)
-        self._hint.setText("Listening to system audio — pause to close a segment.")
-        self._clock.start()
+        try:
+            self._engine = engine.Engine(
+                model,
+                self.settings.language,
+                on_event=self._emit_event,
+                on_status=lambda state, msg: self._bridge.status.emit(state, msg),
+            )
+            self._segmenter = engine.Segmenter(
+                self._engine,
+                silence_s=self.settings.silence_ms / 1000.0,
+                max_s=self.settings.max_segment_s,
+            )
+            self._engine.start()
 
-        self._engine = engine.Engine(
-            model,
-            self.settings.language,
-            on_event=self._emit_event,
-            on_status=lambda state, msg: self._bridge.status.emit(state, msg),
-        )
-        self._segmenter = engine.Segmenter(
-            self._engine,
-            silence_s=self.settings.silence_ms / 1000.0,
-            max_s=self.settings.max_segment_s,
-        )
-        self._engine.start()
-
-        self._capture = audio.LoopbackCapture(
-            device,
-            on_audio=self._segmenter.feed,
-            on_level=self._bridge.level.emit,
-            on_error=lambda msg: self._bridge.error.emit(msg),
-        )
-        self._capture.start()
+            self._capture = audio.LoopbackCapture(
+                device,
+                on_audio=self._segmenter.feed,
+                on_level=self._bridge.level.emit,
+                on_error=lambda msg: self._bridge.error.emit(msg),
+            )
+            self._capture.start()
+        except Exception as exc:
+            log("Could not start session", exc)
+            self._toast.show_message("Could not start listening — see vox.log.", 4200)
+            self._stop_session(keep_status=True)
+            self._set_state("error", "Could not start")
 
     def _stop_session(self, keep_status: bool = False) -> None:
+        """Stop everything and always restore the idle controls.
+
+        The UI is reset before the worker threads are joined, so the button can
+        never get stuck in the "Stop listening" state if a join or a render
+        call fails.
+        """
+        was_running = self._running
         self._running = False
-        self._clock.stop()
 
-        if self._capture is not None:
-            self._capture.stop()
-            self._capture.join(timeout=1.0)
-            self._capture = None
-        if self._engine is not None:
-            self._engine.stop()
-            self._engine.join(timeout=0.6)
-            self._engine = None
-        self._segmenter = None
-
-        self.view.promote_partial()
-        self._meter.set_active(False)
-        self._device_select.setEnabled(True)
-        self._model_select.setEnabled(True)
-        self._language_select.setEnabled(True)
-        self._refresh_btn.setEnabled(True)
-        self._start_btn.setText("Start listening")
-        self._start_btn.setProperty("state", "")
-        self._restyle(self._start_btn)
-        self._update_idle_hint()
+        # Immediate, unconditional visual reset.
+        self._set_running_ui(False)
         if not keep_status:
             self._set_state("idle")
+
+        capture, worker = self._capture, self._engine
+        self._capture = None
+        self._engine = None
+        self._segmenter = None
+        self._teardown(capture, worker)
+
+        try:
+            self.view.promote_partial()
+        except Exception as exc:
+            log("Could not commit the live line on stop", exc)
+
         self._update_stats()
+        if was_running:
+            log("Session stopped")
+
+    def _teardown(self, capture, worker) -> None:
+        if capture is not None:
+            try:
+                capture.stop()
+            except Exception as exc:
+                log("Capture stop failed", exc)
+            try:
+                capture.join(timeout=1.0)
+            except Exception as exc:
+                log("Capture join failed", exc)
+        if worker is not None:
+            try:
+                worker.stop()
+            except Exception as exc:
+                log("Engine stop failed", exc)
+            try:
+                worker.join(timeout=0.6)
+            except Exception as exc:
+                log("Engine join failed", exc)
+
+    def _set_running_ui(self, running: bool) -> None:
+        """Single source of truth for the listening/stopped controls."""
+        self._start_btn.setText("Stop listening" if running else "Start listening")
+        self._start_btn.setProperty("state", "stop" if running else "idle")
+        self._restyle(self._start_btn)
+        self._start_btn.setEnabled(bool(self._devices))
+
+        self._device_select.setEnabled(not running)
+        self._model_select.setEnabled(not running)
+        self._language_select.setEnabled(not running)
+        self._refresh_btn.setEnabled(not running)
+        self._meter.set_active(running)
+
+        if running:
+            self._hint.setText("Listening to system audio — pause to close a segment.")
+            self._clock.start()
+        else:
+            self._clock.stop()
+            self._update_idle_hint()
+
+    def _watch_session(self) -> None:
+        """Recover if a worker thread dies without reporting an error."""
+        if not self._running:
+            return
+        if time.monotonic() - self._started_at < 4.0:
+            return
+        capture_alive = self._capture is not None and self._capture.is_alive()
+        engine_alive = self._engine is not None and self._engine.is_alive()
+        if capture_alive and engine_alive:
+            return
+        log(
+            "Worker thread ended unexpectedly "
+            f"(capture={capture_alive}, engine={engine_alive})"
+        )
+        self._toast.show_message("Session ended unexpectedly — press Start to retry.", 4200)
+        self._stop_session(keep_status=True)
+        self._set_state("error", "Session ended")
 
     # ------------------------------------------------------------------ events
     def _emit_event(self, kind: str, seg_id: int, text: str, start: float) -> None:
@@ -577,8 +643,10 @@ class MainWindow(QWidget):
                 self._set_state("listening")
         elif state == "error":
             if not self._running:
+                self._set_running_ui(False)
                 return
-            self._toast.show_message(message or "Transcription failed", 4200)
+            log(f"Transcription error: {message}")
+            self._toast.show_message(_friendly_error(message), 5200)
             self._stop_session(keep_status=True)
             self._set_state("error", message)
 
@@ -586,9 +654,11 @@ class MainWindow(QWidget):
         self._meter.set_level(value)
 
     def _on_error(self, message: str) -> None:
+        log(f"Capture error: {message}")
         if not self._running:
+            self._set_running_ui(False)
             return
-        self._toast.show_message(message, 4200)
+        self._toast.show_message(_friendly_error(message), 5200)
         self._stop_session(keep_status=True)
         self._set_state("error", message)
 
@@ -693,10 +763,26 @@ class MainWindow(QWidget):
             self._grip.move(self._shell.width() - 18, self._shell.height() - 18)
 
     def closeEvent(self, event) -> None:  # noqa: N802
-        self._running = False
-        self.settings.save()
-        self._stop_session(keep_status=True)
-        super().closeEvent(event)
+        try:
+            self._running = False
+            self.settings.save()
+            self._stop_session(keep_status=True)
+        except Exception as exc:
+            log("Shutdown failed", exc)
+        finally:
+            super().closeEvent(event)
+
+
+def _friendly_error(message: str) -> str:
+    low = message.lower()
+    if "partially initialized" in low or "numpy" in low or "dll load failed" in low:
+        return (
+            "The speech engine could not load. Extract Vox to a normal folder "
+            "(not inside the ZIP) and run Vox.exe again. Details: vox.log"
+        )
+    if "no module named" in low:
+        return "A component is missing from the build. Re-download and extract the full ZIP."
+    return (message or "Transcription failed")[:240]
 
 
 def _elide(text: str, limit: int) -> str:

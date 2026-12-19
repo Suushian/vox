@@ -2,6 +2,8 @@
 
 **Real-time transcription of anything playing on your Windows PC — on-device, with a deliberately quiet interface.**
 
+**Download (Windows x64):** [Vox 1.1.0 portable build](https://github.com/Suushian/vox/releases/latest) — unzip and run `Vox.exe`.
+
 Vox taps the Windows audio engine directly (WASAPI loopback), so it hears exactly what your speakers hear: calls, videos, streams, voice notes, anything. Speech is transcribed locally by [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and types itself into a clean, copy-ready panel. Nothing leaves the machine.
 
 ![Vox interface](docs/preview.png)

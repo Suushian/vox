@@ -37,18 +37,35 @@ def _set_windows_app_id() -> None:
 
 
 def _palette() -> QPalette:
+    """Complete dark palette so native-drawn bits never fall back to light."""
     palette = QPalette()
     palette.setColor(QPalette.ColorRole.Window, QColor(theme.BG))
     palette.setColor(QPalette.ColorRole.WindowText, QColor(theme.TEXT))
     palette.setColor(QPalette.ColorRole.Base, QColor(theme.SURFACE))
     palette.setColor(QPalette.ColorRole.AlternateBase, QColor(theme.SURFACE_2))
     palette.setColor(QPalette.ColorRole.Text, QColor(theme.TEXT))
+    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(theme.FAINT))
     palette.setColor(QPalette.ColorRole.Button, QColor(theme.SURFACE_2))
     palette.setColor(QPalette.ColorRole.ButtonText, QColor(theme.TEXT))
+    palette.setColor(QPalette.ColorRole.BrightText, QColor(theme.TEXT))
+    palette.setColor(QPalette.ColorRole.Link, QColor(theme.ACCENT))
+    palette.setColor(QPalette.ColorRole.LinkVisited, QColor(theme.ACCENT_LO))
     palette.setColor(QPalette.ColorRole.Highlight, QColor(theme.ACCENT))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(theme.BG))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(theme.SURFACE_3))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(theme.ACCENT_INK))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(theme.SURFACE_4))
     palette.setColor(QPalette.ColorRole.ToolTipText, QColor(theme.TEXT))
+    disabled = QPalette.ColorGroup.Disabled
+    palette.setColor(disabled, QPalette.ColorRole.WindowText, QColor(theme.FAINT))
+    palette.setColor(disabled, QPalette.ColorRole.Text, QColor(theme.FAINT))
+    palette.setColor(disabled, QPalette.ColorRole.ButtonText, QColor(theme.FAINT))
+    palette.setColor(disabled, QPalette.ColorRole.PlaceholderText, QColor(theme.FAINT))
+    palette.setColor(disabled, QPalette.ColorRole.Highlight, QColor(theme.ACCENT_DIM))
+    palette.setColor(disabled, QPalette.ColorRole.HighlightedText, QColor(theme.TEXT_DIM))
+    palette.setColor(QPalette.ColorRole.Light, QColor(theme.BORDER_HI))
+    palette.setColor(QPalette.ColorRole.Midlight, QColor(theme.BORDER_2))
+    palette.setColor(QPalette.ColorRole.Mid, QColor(theme.BORDER))
+    palette.setColor(QPalette.ColorRole.Dark, QColor("#050607"))
+    palette.setColor(QPalette.ColorRole.Shadow, QColor("#000000"))
     return palette
 
 

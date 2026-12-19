@@ -3,26 +3,35 @@
 from __future__ import annotations
 
 import difflib
+import math
 import re
+import time
 from collections import deque
 
 from PySide6.QtCore import (
     QAbstractAnimation,
     QEasingCurve,
+    QEvent,
     QPoint,
+    QPointF,
     QPropertyAnimation,
     QRectF,
-    QVariantAnimation,
     Qt,
     QTimer,
+    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QFontMetricsF,
+    QIcon,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
+    QPolygonF,
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
@@ -31,7 +40,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
-    QPushButton,
     QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
@@ -39,6 +47,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListView,
     QMenu,
+    QPushButton,
     QProgressBar,
     QTextEdit,
     QVBoxLayout,
@@ -62,14 +71,65 @@ def ui_font(size: int = 13, weight: QFont.Weight = QFont.Weight.Normal) -> QFont
     return font
 
 
+def _mix(a: QColor | str, b: QColor | str, t: float) -> QColor:
+    """Linear blend between two colours (t=0 → a, t=1 → b)."""
+    t = max(0.0, min(1.0, float(t)))
+    ca, cb = QColor(a), QColor(b)
+    return QColor(
+        int(round(ca.red() + (cb.red() - ca.red()) * t)),
+        int(round(ca.green() + (cb.green() - ca.green()) * t)),
+        int(round(ca.blue() + (cb.blue() - ca.blue()) * t)),
+        int(round(ca.alpha() + (cb.alpha() - ca.alpha()) * t)),
+    )
+
+
+def _ease_out_cubic(t: float) -> float:
+    t = max(0.0, min(1.0, t))
+    return 1.0 - (1.0 - t) ** 3
+
+
 # --------------------------------------------------------------------------- mark
 class Mark(QWidget):
     """The product mark: three signal bars."""
 
-    def __init__(self, size: int = 20, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        size: int = 20,
+        parent: QWidget | None = None,
+        animated: bool = False,
+        interval: int = 55,
+    ) -> None:
         super().__init__(parent)
         self._size = size
+        self._animated = animated
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(interval)
+        self._timer.timeout.connect(self._tick)
         self.setFixedSize(size, size)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def set_animated(self, animated: bool) -> None:
+        self._animated = animated
+        if not animated:
+            self._timer.stop()
+            self._phase = 0.0
+        elif self.isVisible():
+            self._timer.start()
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._animated:
+            self._timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
+
+    def _tick(self) -> None:
+        self._phase = (self._phase + 0.10) % (2 * math.pi)
+        self.update()
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = QPainter(self)
@@ -80,6 +140,8 @@ class Mark(QWidget):
         gap = (self._size - 3 * w) / 2
         heights = (0.46, 1.0, 0.68)
         for i, h in enumerate(heights):
+            if self._animated:
+                h *= 0.82 + 0.18 * (0.5 + 0.5 * math.sin(self._phase + i * 1.05))
             bar_h = self._size * h
             x = i * (w + gap)
             y = (self._size - bar_h) / 2
@@ -93,102 +155,162 @@ class StatusDot(QWidget):
         super().__init__(parent)
         self._color = QColor(theme.FAINT)
         self._pulsing = False
+        self._animated = True
         self._phase = 0.0
         self._timer = QTimer(self)
-        self._timer.setInterval(50)
+        self._timer.setInterval(60)
         self._timer.timeout.connect(self._tick)
-        self.setFixedSize(10, 10)
+        self.setFixedSize(14, 14)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
     def set_color(self, color: str) -> None:
-        self._color = QColor(color)
+        new = QColor(color)
+        if new == self._color:
+            return
+        self._color = new
         self.update()
 
     def set_pulsing(self, pulsing: bool, animated: bool = True) -> None:
-        self._pulsing = pulsing
-        self._phase = 0.0
-        if pulsing and animated:
-            self._timer.start()
+        self._pulsing = bool(pulsing)
+        self._animated = animated
+        if pulsing and animated and self.isVisible():
+            if not self._timer.isActive():
+                self._timer.start()
         else:
             self._timer.stop()
-            self.update()
+            self._phase = 0.0
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._pulsing and self._animated and not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
 
     def _tick(self) -> None:
-        import math
-
-        self._phase = (self._phase + 0.11) % (2 * math.pi)
+        self._phase = (self._phase + 0.13) % (2 * math.pi)
         self.update()
 
     def paintEvent(self, _event) -> None:  # noqa: N802
-        import math
-
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pulse = 0.5 + 0.5 * math.sin(self._phase) if self._pulsing else 0.0
-        glow = QColor(self._color)
-        glow.setAlpha(int(30 + 55 * pulse))
-        radius = 10 + 3 * pulse
+        cx = cy = 7.0
+        if self._pulsing and self._animated:
+            pulse = 0.5 + 0.5 * math.sin(self._phase)
+            glow = QColor(self._color)
+            glow.setAlpha(int(22 + 58 * pulse))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(glow)
+            radius = 6.2 + 5.4 * pulse
+            p.drawEllipse(QRectF(cx - radius, cy - radius, radius * 2, radius * 2))
+        else:
+            glow = QColor(self._color)
+            glow.setAlpha(28)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(QRectF(cx - 5.6, cy - 5.6, 11.2, 11.2))
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(glow)
-        p.drawEllipse(QRectF((10 - radius) / 2, (10 - radius) / 2, radius, radius))
         p.setBrush(self._color)
-        p.drawEllipse(QRectF(2.6, 2.6, 4.8, 4.8))
+        p.drawEllipse(QRectF(cx - 2.6, cy - 2.6, 5.2, 5.2))
         p.end()
 
 
 # ----------------------------------------------------------------- level meter
 class LevelMeter(QWidget):
-    """A compact rolling audio-level meter."""
+    """A compact rolling audio-level meter.
+
+    The timer only runs while audio is live (plus a short drain afterwards), so
+    an idle Vox uses no frames at all for the meter.
+    """
 
     BARS = 14
+    BAR_W = 2.8
+    GAP = 2.6
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedSize(76, 18)
+        self.setFixedSize(78, 18)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._levels: deque[float] = deque([0.0] * self.BARS, maxlen=self.BARS)
         self._pending = 0.0
         self._active = False
         self._timer = QTimer(self)
+        self._timer.setInterval(42)
         self._timer.timeout.connect(self._tick)
-        self._timer.start(45)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._active:
+            if not self._timer.isActive():
+                self._timer.start()
+        elif any(self._levels):
+            self._levels = deque([0.0] * self.BARS, maxlen=self.BARS)
+            self.update()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
 
     def set_level(self, value: float) -> None:
-        if value > self._pending:
+        if self._active and value > self._pending:
             self._pending = value
 
     def set_active(self, active: bool) -> None:
+        active = bool(active)
+        if active == self._active:
+            return
         self._active = active
-        if not active:
+        if active:
             self._pending = 0.0
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._pending = 0.0
+            if not self._timer.isActive():
+                self._levels = deque([0.0] * self.BARS, maxlen=self.BARS)
+                self.update()
+        self.update()
 
     def _tick(self) -> None:
         if self._active:
             value = min(1.0, (self._pending ** 0.62) * 2.6)
+            self._pending *= 0.25
         else:
             value = 0.0
-        self._pending *= 0.25
+            self._pending = 0.0
         self._levels.append(value)
         self.update()
+        if not self._active and max(self._levels) < 0.01:
+            self._timer.stop()
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        bar_w, gap = 3.0, 3.2
-        total = self.BARS * bar_w + (self.BARS - 1) * gap
+        total = self.BARS * self.BAR_W + (self.BARS - 1) * self.GAP
         x0 = (self.width() - total) / 2
-        base_y = self.height() - 2
+        base_y = self.height() - 1.5
+        track = QColor(theme.BORDER)
         for i, level in enumerate(self._levels):
-            alpha = 30 + int(190 * (i / (self.BARS - 1)) ** 1.4)
-            color = QColor(theme.ACCENT)
-            color.setAlpha(max(18, int(alpha * (0.35 + 0.65 * min(1.0, level * 1.4)))))
-            if level < 0.02:
-                color = QColor(theme.BORDER_2)
-                color.setAlpha(150)
-            h = 2.0 + level * (self.height() - 5)
-            p.setBrush(color)
+            x = x0 + i * (self.BAR_W + self.GAP)
+            p.setBrush(track)
             p.drawRoundedRect(
-                QRectF(x0 + i * (bar_w + gap), base_y - h, bar_w, h), 1.5, 1.5
+                QRectF(x, base_y - 2.0, self.BAR_W, 2.0), 1.0, 1.0
             )
+            if level > 0.015:
+                age = i / (self.BARS - 1)
+                height = 2.0 + min(1.0, level) * (self.height() - 5.0)
+                color = _mix(
+                    QColor(theme.ACCENT_LO), QColor(theme.ACCENT_HI), level * 0.85
+                )
+                color.setAlpha(int(100 + 155 * age))
+                p.setBrush(color)
+                p.drawRoundedRect(
+                    QRectF(x, base_y - height, self.BAR_W, height), 1.4, 1.4
+                )
         p.end()
 
 
@@ -207,12 +329,15 @@ class FadeMenu(QMenu):
     def showEvent(self, event) -> None:  # noqa: N802
         if self._animated:
             self.setWindowOpacity(0.0)
+        else:
+            self.setWindowOpacity(1.0)
         super().showEvent(event)
         if not self._animated:
-            self.setWindowOpacity(1.0)
             return
+        if self._anim is not None:
+            self._anim.stop()
         animation = QPropertyAnimation(self, b"windowOpacity", self)
-        animation.setDuration(130)
+        animation.setDuration(140)
         animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         animation.setStartValue(0.0)
         animation.setEndValue(1.0)
@@ -226,6 +351,9 @@ class FadeListView(QListView):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._animated = True
+        self._anim: QPropertyAnimation | None = None
+        self.setUniformItemSizes(True)
+        self.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
 
     def set_animated(self, animated: bool) -> None:
         self._animated = animated
@@ -241,8 +369,10 @@ class FadeListView(QListView):
         if window is None or (parent is not None and window is parent.window()):
             return
         window.setWindowOpacity(0.0)
+        if self._anim is not None:
+            self._anim.stop()
         animation = QPropertyAnimation(window, b"windowOpacity", self)
-        animation.setDuration(120)
+        animation.setDuration(125)
         animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         animation.setStartValue(0.0)
         animation.setEndValue(1.0)
@@ -252,7 +382,7 @@ class FadeListView(QListView):
 
 # ---------------------------------------------------------------------- select
 class Select(QComboBox):
-    """Flat combo box with a hand-drawn chevron."""
+    """Flat combo box with a hand-drawn, animated chevron."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -261,25 +391,66 @@ class Select(QComboBox):
         self.setView(self._view)
         self.setMaxVisibleItems(9)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._animated = True
+        self._open = False
+        self._chevron = 0.0
+        self._chevron_anim = QVariantAnimation(self)
+        self._chevron_anim.setDuration(150)
+        self._chevron_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._chevron_anim.valueChanged.connect(self._on_chevron)
 
     def set_animated(self, animated: bool) -> None:
+        self._animated = animated
         self._view.set_animated(animated)
+        self._chevron_anim.stop()
+        self._chevron = 180.0 if self._open else 0.0
+        self.update()
+
+    def _on_chevron(self, value) -> None:
+        self._chevron = float(value)
+        self.update()
+
+    def _animate_chevron(self, target: float) -> None:
+        self._chevron_anim.stop()
+        if not self._animated or not self.isVisible():
+            self._chevron = target
+            self.update()
+            return
+        self._chevron_anim.setStartValue(self._chevron)
+        self._chevron_anim.setEndValue(float(target))
+        self._chevron_anim.start()
+
+    def showPopup(self) -> None:
+        super().showPopup()
+        self._open = True
+        self._animate_chevron(180.0)
+
+    def hidePopup(self) -> None:
+        super().hidePopup()
+        self._open = False
+        self._animate_chevron(0.0)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(QColor(theme.MUTED if self.isEnabled() else theme.FAINT))
-        pen.setWidthF(1.3)
+        if not self.isEnabled():
+            color = QColor(theme.FAINT)
+        elif self._open:
+            color = QColor(theme.ACCENT)
+        else:
+            color = QColor(theme.MUTED)
+        pen = QPen(color)
+        pen.setWidthF(1.35)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         p.setPen(pen)
-        x = self.width() - 17
-        y = self.height() / 2 - 1.5
+        p.translate(self.width() - 16.0, self.height() / 2.0)
+        p.rotate(self._chevron)
         path = QPainterPath()
-        path.moveTo(x - 3.4, y)
-        path.lineTo(x, y + 3.3)
-        path.lineTo(x + 3.4, y)
+        path.moveTo(-3.4, -1.6)
+        path.lineTo(0.0, 1.8)
+        path.lineTo(3.4, -1.6)
         p.drawPath(path)
         p.end()
 
@@ -295,12 +466,44 @@ class ModelPicker(QPushButton):
         self.setObjectName("modelPicker")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(34)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._index = 0
+        self._animated = True
+        self._open = False
+        self._chevron = 0.0
         self._menu = FadeMenu(self)
+        self._menu.aboutToHide.connect(self._on_menu_hide)
         self._actions: dict[str, object] = {}
+        self._icons: dict[bool, QIcon] = {
+            False: self._dot_icon(False),
+            True: self._dot_icon(True),
+        }
         self.clicked.connect(self._show_menu)
+        self._chevron_anim = QVariantAnimation(self)
+        self._chevron_anim.setDuration(150)
+        self._chevron_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._chevron_anim.valueChanged.connect(self._on_chevron)
         self._build_menu()
         self._sync()
+
+    @staticmethod
+    def _dot_icon(checked: bool) -> QIcon:
+        pixmap = QPixmap(32, 32)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pixmap)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if checked:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.ACCENT))
+            p.drawEllipse(QRectF(10.0, 10.0, 12.0, 12.0))
+        else:
+            pen = QPen(QColor(theme.BORDER_HI))
+            pen.setWidthF(1.6)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QRectF(10.5, 10.5, 11.0, 11.0))
+        p.end()
+        return QIcon(pixmap)
 
     def _build_menu(self) -> None:
         self._menu.clear()
@@ -312,23 +515,51 @@ class ModelPicker(QPushButton):
                     continue
                 action = self._menu.addAction(label)
                 action.setCheckable(True)
+                action.setIcon(self._icons[key == self.currentData()])
                 action.triggered.connect(
                     lambda _checked=False, idx=index: self.setCurrentIndex(idx)
                 )
                 self._actions[key] = action
 
     def _show_menu(self) -> None:
+        self._menu.setMinimumWidth(max(self.width(), 196))
+        self._open = True
+        self._animate_chevron(180.0)
         self._menu.popup(self.mapToGlobal(QPoint(0, self.height() + 6)))
 
+    def _on_menu_hide(self) -> None:
+        self._open = False
+        self._animate_chevron(0.0)
+
+    def _on_chevron(self, value) -> None:
+        self._chevron = float(value)
+        self.update()
+
+    def _animate_chevron(self, target: float) -> None:
+        self._chevron_anim.stop()
+        if not self._animated or not self.isVisible():
+            self._chevron = target
+            self.update()
+            return
+        self._chevron_anim.setStartValue(self._chevron)
+        self._chevron_anim.setEndValue(float(target))
+        self._chevron_anim.start()
+
     def set_animated(self, animated: bool) -> None:
+        self._animated = animated
         self._menu.set_animated(animated)
+        self._chevron_anim.stop()
+        self._chevron = 180.0 if self._open else 0.0
+        self.update()
 
     def _sync(self) -> None:
         text = self.currentText()
         short = text if len(text) <= 13 else text.split()[0]
-        self.setText(f"{short}  ▾")
+        self.setText(short)
+        current = self.currentData()
         for key, action in self._actions.items():
-            action.setChecked(key == self.currentData())
+            action.setChecked(key == current)
+            action.setIcon(self._icons[key == current])
 
     def setCurrentIndex(self, index: int) -> None:
         if index < 0 or index >= len(config.MODELS):
@@ -350,6 +581,435 @@ class ModelPicker(QPushButton):
             if name == key:
                 return index
         return -1
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            color = QColor(theme.FAINT)
+        elif self._open:
+            color = QColor(theme.ACCENT)
+        else:
+            color = QColor(theme.MUTED)
+        pen = QPen(color)
+        pen.setWidthF(1.35)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.translate(self.width() - 16.0, self.height() / 2.0)
+        p.rotate(self._chevron)
+        path = QPainterPath()
+        path.moveTo(-3.4, -1.6)
+        path.lineTo(0.0, 1.8)
+        path.lineTo(3.4, -1.6)
+        p.drawPath(path)
+        p.end()
+
+
+# --------------------------------------------------------------- start button
+class StartButton(QPushButton):
+    """Primary start/stop control with a smooth hover, press and live glow."""
+
+    def __init__(self, text: str = "Start listening", parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setObjectName("startButton")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFixedHeight(44)
+        self._listening = False
+        self._animated = True
+        self._hover = 0.0
+        self._pulse = 0.0
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setDuration(140)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._hover_anim.valueChanged.connect(self._on_hover)
+        self._pulse_timer = QTimer(self)
+        self._pulse_timer.setInterval(58)
+        self._pulse_timer.timeout.connect(self._pulse_tick)
+
+    def _on_hover(self, value) -> None:
+        self._hover = float(value)
+        self.update()
+
+    def _animate_hover(self, target: float) -> None:
+        self._hover_anim.stop()
+        if not self._animated:
+            self._hover = target
+            self.update()
+            return
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(float(target))
+        self._hover_anim.start()
+
+    def set_listening(self, listening: bool, animated: bool = True) -> None:
+        self._listening = bool(listening)
+        if listening and self._animated and animated and self.isVisible():
+            if not self._pulse_timer.isActive():
+                self._pulse_timer.start()
+        else:
+            self._pulse_timer.stop()
+            self._pulse = 0.0
+        self.update()
+
+    def set_animated(self, animated: bool) -> None:
+        self._animated = animated
+        if not animated:
+            self._pulse_timer.stop()
+            self._pulse = 0.0
+            self._hover_anim.stop()
+            self._hover = 1.0 if self.underMouse() and self.isEnabled() else 0.0
+        elif self._listening and self.isVisible():
+            self._pulse_timer.start()
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._listening and self._animated:
+            self._pulse_timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._pulse_timer.stop()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        super().enterEvent(event)
+        if self.isEnabled():
+            self._animate_hover(1.0)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self._animate_hover(0.0)
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        if event.type() == QEvent.Type.EnabledChange:
+            self.update()
+        super().changeEvent(event)
+
+    def _pulse_tick(self) -> None:
+        self._pulse = (self._pulse + 0.087) % (2 * math.pi)
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        outer = QRectF(2.0, 2.0, w - 4.0, h - 4.0)
+        radius = 11.0
+        enabled = self.isEnabled()
+        pressed = self.isDown() and enabled
+        hover = self._hover if enabled else 0.0
+
+        if not enabled:
+            p.setPen(QPen(QColor(theme.BORDER), 1.0))
+            p.setBrush(QColor(theme.SURFACE_2))
+            p.drawRoundedRect(outer, radius, radius)
+            fg = QColor(theme.FAINT)
+            icon_fg = QColor(theme.FAINT)
+        elif self._listening:
+            pulse = 0.5 + 0.5 * math.sin(self._pulse) if self._animated else 0.35
+            halo = QColor(theme.ACCENT)
+            halo.setAlpha(int(16 + 22 * pulse + 14 * hover))
+            p.setPen(QPen(halo, 1.6))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(
+                outer.adjusted(-0.9, -0.9, 0.9, 0.9), radius + 1.0, radius + 1.0
+            )
+            top = _mix(QColor("#1F242C"), QColor("#29303A"), hover)
+            bottom = _mix(QColor("#14171D"), QColor("#1A1E25"), hover)
+            if pressed:
+                top = top.darker(112)
+                bottom = bottom.darker(112)
+            grad = QLinearGradient(0.0, outer.top(), 0.0, outer.bottom())
+            grad.setColorAt(0.0, top)
+            grad.setColorAt(1.0, bottom)
+            border = _mix(QColor("#363E4A"), QColor("#5E7A3D"), pulse * 0.55)
+            border = _mix(border, QColor("#8BB05E"), hover * 0.35)
+            if pressed:
+                border = border.darker(112)
+            p.setBrush(grad)
+            p.setPen(QPen(border, 1.1))
+            p.drawRoundedRect(outer, radius, radius)
+            sheen = QPen(QColor(255, 255, 255, int(10 + 12 * pulse)), 1.0)
+            p.setPen(sheen)
+            p.drawLine(
+                QPointF(outer.left() + radius, outer.top() + 1.1),
+                QPointF(outer.right() - radius, outer.top() + 1.1),
+            )
+            fg = QColor("#F3F5F8")
+            icon_fg = _mix(QColor(theme.DANGER), QColor(theme.DANGER_HI), 0.35 + 0.4 * hover)
+        else:
+            if hover > 0.01:
+                halo = QColor(theme.ACCENT)
+                halo.setAlpha(int(28 * hover))
+                p.setPen(QPen(halo, 1.8))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(
+                    outer.adjusted(-0.9, -0.9, 0.9, 0.9), radius + 1.0, radius + 1.0
+                )
+            top = _mix(QColor(theme.ACCENT), QColor(theme.ACCENT_HI), 0.18 + 0.55 * hover)
+            bottom = _mix(QColor(theme.ACCENT), QColor(theme.ACCENT_LO), 0.55 - 0.30 * hover)
+            if pressed:
+                top = top.darker(107)
+                bottom = bottom.darker(109)
+            grad = QLinearGradient(0.0, outer.top(), 0.0, outer.bottom())
+            grad.setColorAt(0.0, top)
+            grad.setColorAt(0.55, _mix(top, bottom, 0.45))
+            grad.setColorAt(1.0, bottom)
+            p.setBrush(grad)
+            p.setPen(QPen(_mix(QColor(theme.ACCENT), QColor(theme.ACCENT_HI), hover * 0.6), 1.0))
+            p.drawRoundedRect(outer, radius, radius)
+            sheen = QPen(QColor(255, 255, 255, int(55 + 35 * hover)), 1.1)
+            p.setPen(sheen)
+            p.drawLine(
+                QPointF(outer.left() + radius, outer.top() + 1.3),
+                QPointF(outer.right() - radius, outer.top() + 1.3),
+            )
+            fg = QColor(theme.ACCENT_INK)
+            icon_fg = QColor(theme.ACCENT_INK)
+
+        if self.hasFocus():
+            ring = QColor(theme.ACCENT_HI) if not self._listening else QColor(theme.ACCENT)
+            ring.setAlpha(190)
+            p.setPen(QPen(ring, 1.6))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(
+                outer.adjusted(-1.0, -1.0, 1.0, 1.0), radius + 1.0, radius + 1.0
+            )
+
+        font = ui_font(13, QFont.Weight.DemiBold)
+        p.setFont(font)
+        fm = QFontMetricsF(font)
+        text = self.text()
+        text_w = fm.horizontalAdvance(text)
+        icon_w, gap = 11.0, 9.0
+        total = icon_w + gap + text_w
+        x0 = (w - total) / 2.0
+        cy = h / 2.0
+
+        if self._listening:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(icon_fg)
+            p.drawRoundedRect(QRectF(x0 + 0.5, cy - 4.5, 9.0, 9.0), 2.2, 2.2)
+        else:
+            path = QPainterPath()
+            path.moveTo(x0 + 1.0, cy - 5.0)
+            path.lineTo(x0 + 1.0, cy + 5.0)
+            path.lineTo(x0 + 9.2, cy)
+            path.closeSubpath()
+            pen = QPen(icon_fg, 1.2)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            p.setPen(pen)
+            p.setBrush(icon_fg)
+            p.drawPath(path)
+
+        p.setPen(fg)
+        p.drawText(
+            QRectF(x0 + icon_w + gap, 0.0, text_w + 4.0, h),
+            int(Qt.AlignmentFlag.AlignVCenter.value | Qt.AlignmentFlag.AlignLeft.value),
+            text,
+        )
+        p.end()
+
+
+# -------------------------------------------------------------- chrome button
+class ChromeButton(QPushButton):
+    """Crisp vector-drawn window control for the custom title bar."""
+
+    def __init__(
+        self,
+        kind: str = "menu",
+        parent: QWidget | None = None,
+        tooltip: str = "",
+    ) -> None:
+        super().__init__(parent)
+        self._kind = kind
+        self._danger = kind == "close"
+        self.setFixedSize(30, 26)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setObjectName("chromeClose" if self._danger else "chrome")
+        if tooltip:
+            self.setToolTip(tooltip)
+        self.setAccessibleName(tooltip or kind)
+
+    def set_kind(self, kind: str) -> None:
+        if kind == self._kind:
+            return
+        self._kind = kind
+        self._danger = kind == "close"
+        self.setObjectName("chromeClose" if self._danger else "chrome")
+        self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        hovered = self.underMouse() and self.isEnabled()
+        down = self.isDown() and self.isEnabled()
+        if hovered or down:
+            if self._danger:
+                bg = QColor(theme.DANGER_BG) if not down else QColor("#3A1C21")
+                border = QColor(theme.DANGER_BORDER) if not down else QColor("#63323A")
+            else:
+                bg = QColor(theme.SURFACE_3) if not down else QColor(theme.SURFACE_4)
+                border = QColor(theme.BORDER_2) if not down else QColor(theme.BORDER_HI)
+            p.setPen(QPen(border, 1.0))
+            p.setBrush(bg)
+            p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 7.0, 7.0)
+        elif self.hasFocus():
+            ring = QColor(theme.ACCENT_LO)
+            ring.setAlpha(130)
+            p.setPen(QPen(ring, 1.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 7.0, 7.0)
+
+        if not self.isEnabled():
+            color = QColor(theme.FAINT)
+            color.setAlpha(130)
+        elif self._danger and hovered:
+            color = QColor(theme.DANGER_HI)
+        elif hovered or down:
+            color = QColor(theme.TEXT)
+        else:
+            color = QColor(theme.MUTED)
+
+        cx, cy = w / 2.0, h / 2.0
+        kind = self._kind
+        if kind == "menu":
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(color)
+            for offset in (-5.0, 0.0, 5.0):
+                p.drawEllipse(QRectF(cx + offset - 1.25, cy - 1.25, 2.5, 2.5))
+            p.end()
+            return
+
+        pen = QPen(color, 1.45)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if kind == "min":
+            p.drawLine(QPointF(cx - 4.2, cy), QPointF(cx + 4.2, cy))
+        elif kind == "max":
+            p.drawRoundedRect(QRectF(cx - 4.2, cy - 4.2, 8.4, 8.4), 1.4, 1.4)
+        elif kind == "restore":
+            p.drawRoundedRect(QRectF(cx - 4.6, cy - 1.7, 6.2, 6.2), 1.2, 1.2)
+            path = QPainterPath()
+            path.moveTo(cx - 1.4, cy - 2.6)
+            path.lineTo(cx - 1.4, cy - 4.4)
+            path.lineTo(cx + 4.6, cy - 4.4)
+            path.lineTo(cx + 4.6, cy + 1.6)
+            path.lineTo(cx + 2.6, cy + 1.6)
+            p.drawPath(path)
+        else:  # close
+            p.drawLine(QPointF(cx - 4.0, cy - 4.0), QPointF(cx + 4.0, cy + 4.0))
+            p.drawLine(QPointF(cx + 4.0, cy - 4.0), QPointF(cx - 4.0, cy + 4.0))
+        p.end()
+
+
+# -------------------------------------------------------------- refresh button
+class RefreshButton(QPushButton):
+    """Icon button whose circular arrow spins once on activation."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("icon")
+        self.setFixedSize(30, 30)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._animated = True
+        self._angle = 0.0
+        self._spin = QVariantAnimation(self)
+        self._spin.setDuration(440)
+        self._spin.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._spin.valueChanged.connect(self._on_spin)
+        self.clicked.connect(self._start_spin)
+
+    def set_animated(self, animated: bool) -> None:
+        self._animated = animated
+        if not animated:
+            self._spin.stop()
+            self._angle = 0.0
+            self.update()
+
+    def _start_spin(self) -> None:
+        if not self._animated or not self.isEnabled():
+            return
+        self._spin.stop()
+        self._spin.setStartValue(0.0)
+        self._spin.setEndValue(360.0)
+        self._spin.start()
+
+    def _on_spin(self, value) -> None:
+        self._angle = float(value)
+        self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        hovered = self.underMouse() and self.isEnabled()
+        down = self.isDown() and self.isEnabled()
+        if hovered or down:
+            p.setPen(QPen(QColor(theme.BORDER_2), 1.0))
+            p.setBrush(QColor(theme.SURFACE_4 if down else theme.SURFACE_3))
+            p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 8.0, 8.0)
+        elif self.hasFocus():
+            ring = QColor(theme.ACCENT_LO)
+            ring.setAlpha(140)
+            p.setPen(QPen(ring, 1.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 8.0, 8.0)
+
+        if not self.isEnabled():
+            color = QColor(theme.FAINT)
+            color.setAlpha(140)
+        elif hovered or down:
+            color = QColor(theme.TEXT)
+        else:
+            color = QColor(theme.MUTED)
+
+        p.translate(w / 2.0, h / 2.0)
+        p.rotate(self._angle)
+        radius = 5.4
+        pen = QPen(color, 1.5)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        start_deg, span_deg = 52.0, 282.0
+        rect = QRectF(-radius, -radius, radius * 2, radius * 2)
+        p.drawArc(rect, int(start_deg * 16), int(span_deg * 16))
+        end_rad = math.radians(start_deg + span_deg)
+        ex = radius * math.cos(end_rad)
+        ey = -radius * math.sin(end_rad)
+        tx, ty = -math.sin(end_rad), -math.cos(end_rad)
+        nx, ny = -ty, tx
+        tip = QPointF(ex + tx * 2.0, ey + ty * 2.0)
+        base1 = QPointF(ex - tx * 1.7 + nx * 2.1, ey - ty * 1.7 + ny * 2.1)
+        base2 = QPointF(ex - tx * 1.7 - nx * 2.1, ey - ty * 1.7 - ny * 2.1)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        p.drawPolygon(QPolygonF([tip, base1, base2]))
+        p.end()
 
 
 # ----------------------------------------------------------------------- toast
@@ -373,7 +1033,7 @@ class Toast(QLabel):
         self._fade.finished.connect(self._on_fade_finished)
 
         self._slide = QPropertyAnimation(self, b"pos", self)
-        self._slide.setDuration(200)
+        self._slide.setDuration(220)
         self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         self._timer = QTimer(self)
@@ -401,6 +1061,8 @@ class Toast(QLabel):
         self.raise_()
         self.show()
         if not self._animated:
+            self._fade.stop()
+            self._slide.stop()
             self._effect.setOpacity(1.0)
             self._timer.start(msec)
             return
@@ -433,11 +1095,23 @@ class Toast(QLabel):
 
 # ------------------------------------------------------------------ transcript
 _RTL_CHARS = re.compile(r"[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]")
+_WORD_RE = re.compile(r"[\w\u200c'’-]+", re.UNICODE)
+
+_RTL_LINE_HEIGHT = 184
+_LTR_LINE_HEIGHT = 158
+_PARAGRAPH_TOP_MARGIN = 18
+_TOKEN_FADE_S = 0.30
+_COMMIT_FADE_S = 0.22
+_TEXT_FADE_S = 0.17
 
 
 def _stamp(seconds: float) -> str:
     seconds = max(0, int(seconds))
     return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
+def _word_total(text: str) -> int:
+    return len(_WORD_RE.findall(text))
 
 
 class TranscriptView(QTextEdit):
@@ -455,7 +1129,7 @@ class TranscriptView(QTextEdit):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setAcceptRichText(False)
         self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-        self.document().setDocumentMargin(28)
+        self.document().setDocumentMargin(30)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setTextInteractionFlags(
@@ -468,17 +1142,29 @@ class TranscriptView(QTextEdit):
         self.customContextMenuRequested.connect(self._menu)
         self.setMouseTracking(True)
 
+        # Floating per-paragraph actions (Copy / Edit) with a soft fade.
         self._hover_copy = QPushButton("Copy", self.viewport())
         self._hover_edit = QPushButton("Edit", self.viewport())
-        for button in (self._hover_copy, self._hover_edit):
+        for button, tip in (
+            (self._hover_copy, "Copy this paragraph"),
+            (self._hover_edit, "Edit this paragraph"),
+        ):
             button.setObjectName("hoverAction")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setFixedHeight(22)
+            button.setToolTip(tip)
             button.hide()
+        self._hover_effect_copy = QGraphicsOpacityEffect(self._hover_copy)
+        self._hover_effect_copy.setOpacity(0.0)
+        self._hover_copy.setGraphicsEffect(self._hover_effect_copy)
+        self._hover_effect_edit = QGraphicsOpacityEffect(self._hover_edit)
+        self._hover_effect_edit.setOpacity(0.0)
+        self._hover_edit.setGraphicsEffect(self._hover_effect_edit)
         self._hover_copy.clicked.connect(self._copy_hovered)
         self._hover_edit.clicked.connect(self._edit_hovered)
         self._hover_index = -1
-        self._hover_side = "right"
+        self._hover_geometry: tuple[int, int, int] | None = None
+        self._hover_anim: QVariantAnimation | None = None
 
         self._font_size = 17
         self._timestamps = False
@@ -487,33 +1173,62 @@ class TranscriptView(QTextEdit):
         self._partial_text = ""
         self._partial_from = 0.0
         self._blocks: list[tuple[str, float]] = []
+        self._committed_words = 0
+        self._partial_words = 0
         self._stick = True
         self._auto_scrolling = False
         self._animated = True
-        self._text_anim: QVariantAnimation | None = None
+        self._batching = False
+
+        # Incremental formatting animation state. Every text effect (live
+        # word fades, commit tween, block fade) runs through ONE timer and one
+        # edit block per frame instead of dozens of per-word animations.
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(33)
+        self._anim_timer.timeout.connect(self._anim_tick)
+        self._fade_tokens: list[tuple[int, int, float]] = []
+        self._commit_tween: tuple[int, int, float] | None = None
+        self._text_tween: tuple[int, int, QColor, float] | None = None
+        self._commit_range: tuple[int, int] | None = None
         self._text_range: tuple[int, int, QColor] | None = None
+
         self._scroll_anim: QPropertyAnimation | None = None
         self._live_target = ""
         self._live_pending = ""
         self._live_start_pos = 0
-        self._token_anims: list[QVariantAnimation] = []
-        self._commit_anim: QVariantAnimation | None = None
-        self._commit_range: tuple[int, int] | None = None
+        self._live_styled = False
+        self._live_rtl = False
+        self._live_block_number = -1
         self._pending_commit: tuple[str, float] | None = None
-        self._partial_color = QColor("#8F959E")
+        self._partial_color = QColor("#939AA5")
+
         self._reveal_timer = QTimer(self)
-        self._reveal_timer.setInterval(55)
+        self._reveal_timer.setInterval(58)
         self._reveal_timer.timeout.connect(self._reveal_tick)
         self._caret_on = True
         self._caret_timer = QTimer(self)
         self._caret_timer.setInterval(560)
         self._caret_timer.timeout.connect(self._blink)
-        self._caret_timer.start()
 
         self._final_fmt = QTextCharFormat()
         self._partial_fmt = QTextCharFormat()
         self._stamp_fmt = QTextCharFormat()
         self._apply_typography()
+
+        # "Jump to latest" pill appears when the reader scrolls up.
+        self._jump = QPushButton("Jump to latest  ↓", self.viewport())
+        self._jump.setObjectName("jumpButton")
+        self._jump.setFixedHeight(26)
+        self._jump.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._jump.setToolTip("Scroll to the newest text")
+        self._jump.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._jump.hide()
+        self._jump_effect = QGraphicsOpacityEffect(self._jump)
+        self._jump_effect.setOpacity(0.0)
+        self._jump.setGraphicsEffect(self._jump_effect)
+        self._jump_shown = False
+        self._jump_anim: QPropertyAnimation | None = None
+        self._jump.clicked.connect(self._jump_latest)
 
         self.verticalScrollBar().valueChanged.connect(self._on_scroll)
 
@@ -533,40 +1248,34 @@ class TranscriptView(QTextEdit):
 
         small = ui_font(max(11, self._font_size - 5))
         self._stamp_fmt = QTextCharFormat()
-        self._stamp_fmt.setForeground(QColor(theme.FAINT))
+        self._stamp_fmt.setForeground(QColor(theme.MUTED))
         self._stamp_fmt.setFont(small)
 
     def set_font_size(self, size: int) -> None:
         if size == self._font_size:
             return
-        self._font_size = size
-        self._apply_typography()
-        # Re-render existing content with the new type scale.
-        self._reveal_timer.stop()
-        self._stop_token_anims(finalize=False)
-        self._stop_commit_anim()
-        self._stop_text_animation()
         blocks = list(self._blocks)
         partial = self._live_target or self._partial_text
         partial_from = self._partial_from
-        self._committed_len = 0
-        self._partial_active = False
-        self._partial_text = ""
-        self._live_target = ""
-        self._live_pending = ""
-        self._pending_commit = None
-        self._live_start_pos = 0
-        self._blocks = []
+        self._clear_state()
+        self._font_size = size
+        self._apply_typography()
         super().clear()
-        for text, start in blocks:
-            self.add_final(text, start)
-        if partial:
-            self.set_partial(partial, partial_from)
+        self._batching = True
+        try:
+            for text, start in blocks:
+                self.add_final(text, start)
+            if partial:
+                self.set_partial(partial, partial_from)
+        finally:
+            self._batching = False
+        self._after_change(full=True)
 
     def set_timestamps(self, enabled: bool) -> None:
         self._timestamps = enabled
 
     def set_animated(self, animated: bool) -> None:
+        was_partial = self._partial_active
         self._animated = animated
         if not animated:
             if self._partial_active:
@@ -579,124 +1288,210 @@ class TranscriptView(QTextEdit):
                         len(self._partial_text),
                         self._partial_color,
                     )
-                self.changed.emit()
+            self._stop_token_anims(finalize=False)
+            self._stop_commit_anim()
             self._stop_text_animation()
             if self._scroll_anim is not None:
                 self._scroll_anim.stop()
+            if self._jump_anim is not None:
+                self._jump_anim.stop()
+                self._jump_anim = None
+            self._jump_effect.setOpacity(1.0 if self._jump_shown else 0.0)
+            if not self._jump_shown:
+                self._jump.hide()
+            if self._hover_anim is not None:
+                self._hover_anim.stop()
+                self._hover_anim = None
+            if self._hover_index >= 0:
+                self._apply_hover_opacity(1.0)
+            self._caret_timer.stop()
+            self._caret_on = True
+            if was_partial:
+                self.viewport().update()
+                self.changed.emit()
+        elif self._partial_active:
+            if not self._caret_timer.isActive():
+                self._caret_timer.start()
 
-    # --------------------------------------------------------------- mutation
+    # ----------------------------------------------------------- text helpers
+    @staticmethod
+    def _make_block_format(rtl: bool, first: bool) -> QTextBlockFormat:
+        fmt = QTextBlockFormat()
+        height = QTextBlockFormat.LineHeightTypes.ProportionalHeight.value
+        fmt.setLayoutDirection(
+            Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight
+        )
+        fmt.setAlignment(
+            (Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft)
+            | Qt.AlignmentFlag.AlignAbsolute
+        )
+        fmt.setLineHeight(_RTL_LINE_HEIGHT if rtl else _LTR_LINE_HEIGHT, height)
+        fmt.setTopMargin(0 if first else _PARAGRAPH_TOP_MARGIN)
+        return fmt
+
+    def _style_block(self, block) -> None:
+        rtl = bool(_RTL_CHARS.search(block.text()))
+        fmt = self._make_block_format(rtl, block.blockNumber() == 0)
+        QTextCursor(block).setBlockFormat(fmt)
+
+    def _style_all_blocks(self) -> None:
+        block = self.document().firstBlock()
+        while block.isValid():
+            self._style_block(block)
+            block = block.next()
+
+    def _format_live_block(self) -> None:
+        block = self.document().lastBlock()
+        if not block.isValid():
+            return
+        rtl = bool(_RTL_CHARS.search(block.text()))
+        number = block.blockNumber()
+        if (
+            self._live_styled
+            and rtl == self._live_rtl
+            and number == self._live_block_number
+        ):
+            return
+        self._style_block(block)
+        self._live_rtl = rtl
+        self._live_block_number = number
+        self._live_styled = True
+
+    def _merge_fg(
+        self, cursor: QTextCursor, start: int, length: int, color: QColor
+    ) -> None:
+        if length <= 0 or start < 0:
+            return
+        if start + length > cursor.document().characterCount():
+            return
+        cursor.setPosition(start)
+        cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+        fmt = QTextCharFormat()
+        fmt.setForeground(color)
+        cursor.mergeCharFormat(fmt)
+
     def _paint_solid(self, start: int, length: int, color: QColor) -> None:
         if length <= 0 or start < 0:
             return
         if start + length > self.document().characterCount():
             return
         cursor = QTextCursor(self.document())
-        cursor.setPosition(start)
-        cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
-        fmt = QTextCharFormat()
-        fmt.setForeground(QColor(color))
-        cursor.mergeCharFormat(fmt)
+        self._merge_fg(cursor, start, length, QColor(color))
+
+    # ---------------------------------------------------------- animation core
+    def _ensure_anim_timer(self) -> None:
+        if not self._anim_timer.isActive():
+            self._anim_timer.start()
+
+    def _maybe_stop_anim_timer(self) -> None:
+        if (
+            not self._fade_tokens
+            and self._commit_tween is None
+            and self._text_tween is None
+        ):
+            self._anim_timer.stop()
+
+    def _anim_tick(self) -> None:
+        now = time.monotonic()
+        doc = self.document()
+        doc_len = doc.characterCount()
+        edit = QTextCursor(doc)
+        edit.beginEditBlock()
+
+        active_tokens: list[tuple[int, int, float]] = []
+        for start, length, t0 in self._fade_tokens:
+            progress = (now - t0) / _TOKEN_FADE_S
+            if progress >= 1.0:
+                color = QColor(self._partial_color)
+            else:
+                color = QColor(self._partial_color)
+                color.setAlphaF(0.08 + 0.92 * _ease_out_cubic(progress))
+                active_tokens.append((start, length, t0))
+            self._merge_fg(edit, start, length, color)
+        self._fade_tokens = active_tokens
+
+        if self._commit_tween is not None:
+            start, length, t0 = self._commit_tween
+            progress = (now - t0) / _COMMIT_FADE_S
+            if progress >= 1.0 or start + length > doc_len:
+                self._merge_fg(edit, start, length, QColor(theme.TEXT))
+                self._commit_tween = None
+                self._commit_range = None
+            else:
+                color = _mix(
+                    self._partial_color, QColor(theme.TEXT), _ease_out_cubic(progress)
+                )
+                self._merge_fg(edit, start, length, color)
+
+        if self._text_tween is not None:
+            start, length, base, t0 = self._text_tween
+            progress = (now - t0) / _TEXT_FADE_S
+            if progress >= 1.0 or start + length > doc_len:
+                self._merge_fg(edit, start, length, base)
+                self._text_tween = None
+                self._text_range = None
+            else:
+                tinted = QColor(base)
+                tinted.setAlphaF(0.35 + 0.65 * _ease_out_cubic(progress))
+                self._merge_fg(edit, start, length, tinted)
+
+        edit.endEditBlock()
+        self._maybe_stop_anim_timer()
 
     def _stop_token_anims(self, finalize: bool = True) -> None:
-        for animation in list(self._token_anims):
-            animation.stop()
-        self._token_anims.clear()
-        if finalize and self._partial_active:
+        self._fade_tokens.clear()
+        if finalize and self._partial_active and self._partial_text:
             self._paint_solid(
                 self._live_start_pos, len(self._partial_text), self._partial_color
             )
+        self._maybe_stop_anim_timer()
 
     def _stop_commit_anim(self) -> None:
-        if self._commit_anim is not None:
-            self._commit_anim.stop()
-            self._commit_anim = None
         if self._commit_range is not None:
             start, length = self._commit_range
-            self._paint_solid(start, length, QColor(theme.TEXT))
             self._commit_range = None
-
-    def _animate_token(self, start: int, length: int) -> None:
-        if length <= 0:
-            return
-        if not self._animated:
-            self._paint_solid(start, length, self._partial_color)
-            return
-        base = QColor(self._partial_color)
-        animation = QVariantAnimation(self)
-        animation.setDuration(300)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        animation.setStartValue(0.0)
-        animation.setEndValue(1.0)
-
-        def apply(value: float) -> None:
-            if start + length > self.document().characterCount():
-                return
-            color = QColor(base)
-            color.setAlphaF(0.08 + 0.92 * float(value))
-            cursor = QTextCursor(self.document())
-            cursor.setPosition(start)
-            cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
-            fmt = QTextCharFormat()
-            fmt.setForeground(color)
-            cursor.mergeCharFormat(fmt)
-
-        def finished() -> None:
-            apply(1.0)
-            if animation in self._token_anims:
-                self._token_anims.remove(animation)
-
-        animation.valueChanged.connect(apply)
-        animation.finished.connect(finished)
-        self._token_anims.append(animation)
-        animation.start()
-
-    def _partial_start(self) -> int:
-        last = max(0, self.document().characterCount() - 1)
-        return min(max(0, self._committed_len), last)
-
-    def _paint_text_range(
-        self, start: int, length: int, base: QColor, value: float
-    ) -> None:
-        if start < 0 or start + length > self.document().characterCount():
-            return
-        tinted = QColor(base)
-        tinted.setAlphaF(0.35 + 0.65 * float(value))
-        cursor = QTextCursor(self.document())
-        cursor.setPosition(start)
-        cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
-        fmt = QTextCharFormat()
-        fmt.setForeground(tinted)
-        cursor.mergeCharFormat(fmt)
+            self._commit_tween = None
+            self._paint_solid(start, length, QColor(theme.TEXT))
+        self._commit_tween = None
+        self._maybe_stop_anim_timer()
 
     def _stop_text_animation(self) -> None:
-        if self._text_anim is not None:
-            self._text_anim.stop()
-            self._text_anim = None
         if self._text_range is not None:
             start, length, base = self._text_range
-            self._paint_text_range(start, length, base, 1.0)
             self._text_range = None
+            self._text_tween = None
+            self._paint_solid(start, length, base)
+        self._text_tween = None
+        self._maybe_stop_anim_timer()
+
+    def _animate_token(self, start: int, length: int) -> None:
+        if length <= 0 or not self._animated:
+            return
+        dim = QColor(self._partial_color)
+        dim.setAlphaF(0.08)
+        cursor = QTextCursor(self.document())
+        cursor.beginEditBlock()
+        self._merge_fg(cursor, start, length, dim)
+        cursor.endEditBlock()
+        self._fade_tokens.append((start, length, time.monotonic()))
+        self._ensure_anim_timer()
 
     def _animate_text(self, start: int, length: int, color: str) -> None:
-        if not self._animated or length <= 0:
+        if length <= 0:
+            return
+        base = QColor(color)
+        if not self._animated:
+            self._paint_solid(start, length, base)
             return
         self._stop_text_animation()
-        base = QColor(color)
         self._text_range = (start, length, base)
-        animation = QVariantAnimation(self)
-        animation.setDuration(170)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        animation.setStartValue(0.0)
-        animation.setEndValue(1.0)
-        animation.valueChanged.connect(
-            lambda value: self._paint_text_range(start, length, base, value)
-        )
-        animation.finished.connect(
-            lambda: self._paint_text_range(start, length, base, 1.0)
-        )
-        self._text_anim = animation
-        animation.start()
+        self._text_tween = (start, length, base, time.monotonic())
+        dim = QColor(base)
+        dim.setAlphaF(0.35)
+        self._paint_solid(start, length, dim)
+        self._ensure_anim_timer()
 
+    # --------------------------------------------------------------- mutation
     def _start_live(self, start: float) -> None:
         if self._partial_active:
             return
@@ -710,6 +1505,11 @@ class TranscriptView(QTextEdit):
         self._live_pending = ""
         self._partial_from = start
         self._live_start_pos = cursor.position()
+        self._partial_words = 0
+        self._live_styled = False
+        self._caret_on = True
+        if self._animated and not self._caret_timer.isActive():
+            self._caret_timer.start()
         self._after_change()
 
     def _remove_live(self) -> None:
@@ -718,6 +1518,7 @@ class TranscriptView(QTextEdit):
         self._reveal_timer.stop()
         self._stop_token_anims(finalize=False)
         self._stop_text_animation()
+        self._caret_timer.stop()
         cursor = QTextCursor(self.document())
         start = self._live_start_pos - (1 if self._committed_len else 0)
         cursor.setPosition(max(0, start))
@@ -729,6 +1530,8 @@ class TranscriptView(QTextEdit):
         self._live_pending = ""
         self._pending_commit = None
         self._live_start_pos = 0
+        self._partial_words = 0
+        self._live_styled = False
         self._after_change()
 
     @staticmethod
@@ -763,7 +1566,7 @@ class TranscriptView(QTextEdit):
         elif words > 10:
             self._reveal_timer.setInterval(35)
         else:
-            self._reveal_timer.setInterval(60)
+            self._reveal_timer.setInterval(58)
 
     def _next_chunk(self) -> str:
         pending = self._live_pending
@@ -771,24 +1574,6 @@ class TranscriptView(QTextEdit):
             return ""
         match = re.match(r"\s*\S+\s*", pending)
         return match.group(0) if match is not None else pending
-
-    def _format_live_block(self) -> None:
-        block = self.document().lastBlock()
-        if not block.isValid():
-            return
-        fmt = QTextBlockFormat()
-        height = QTextBlockFormat.LineHeightTypes.ProportionalHeight.value
-        rtl = bool(_RTL_CHARS.search(block.text()))
-        fmt.setLayoutDirection(
-            Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight
-        )
-        fmt.setAlignment(
-            (Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft)
-            | Qt.AlignmentFlag.AlignAbsolute
-        )
-        fmt.setLineHeight(184 if rtl else 158, height)
-        fmt.setTopMargin(18 if block.blockNumber() else 0)
-        QTextCursor(block).setBlockFormat(fmt)
 
     def _reveal_tick(self) -> None:
         if not self._partial_active or not self._live_pending:
@@ -806,6 +1591,7 @@ class TranscriptView(QTextEdit):
         cursor.insertText(chunk, self._partial_fmt)
         first_token = not self._partial_text
         self._partial_text += chunk
+        self._partial_words += _word_total(chunk)
         self._live_pending = self._live_pending[len(chunk) :]
         if self._live_pending:
             self._set_reveal_speed()
@@ -868,6 +1654,7 @@ class TranscriptView(QTextEdit):
                 cursor.insertText(new_text[j1:j2], self._partial_fmt)
 
         self._partial_text = new_text
+        self._partial_words = _word_total(new_text)
         self._live_pending = ""
         self._format_live_block()
         self._paint_solid(
@@ -875,7 +1662,8 @@ class TranscriptView(QTextEdit):
         )
         if self._stick:
             self._to_bottom()
-        self.changed.emit()
+        if not self._batching:
+            self.changed.emit()
 
     def set_partial(self, text: str, start: float = 0.0) -> None:
         text = text.strip()
@@ -890,17 +1678,20 @@ class TranscriptView(QTextEdit):
         self._reconcile_live(text, allow_shrink=False)
         if self._stick:
             self._to_bottom()
-        self.changed.emit()
+        # _start_live / _reconcile_live already notify on visible changes.
 
     def _flush_pending(self) -> None:
         if not self._live_pending:
             return
+        pending = self._live_pending
         cursor = QTextCursor(self.document())
         cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertText(self._live_pending, self._partial_fmt)
-        self._partial_text += self._live_pending
+        cursor.insertText(pending, self._partial_fmt)
+        self._partial_text += pending
+        self._partial_words += _word_total(pending)
         self._live_pending = ""
         self._reveal_timer.stop()
+        self._format_live_block()
 
     def _tween_to_final(self, start: int, length: int) -> None:
         self._stop_commit_anim()
@@ -908,33 +1699,15 @@ class TranscriptView(QTextEdit):
             self._paint_solid(start, length, QColor(theme.TEXT))
             return
         self._commit_range = (start, length)
-        animation = QVariantAnimation(self)
-        animation.setDuration(220)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        animation.setStartValue(0.0)
-        animation.setEndValue(1.0)
-        begin = QColor(self._partial_color)
-        end = QColor(theme.TEXT)
-
-        def apply(value: float) -> None:
-            if start + length > self.document().characterCount():
-                return
-            color = QColor(
-                int(begin.red() + (end.red() - begin.red()) * value),
-                int(begin.green() + (end.green() - begin.green()) * value),
-                int(begin.blue() + (end.blue() - begin.blue()) * value),
-            )
-            self._paint_solid(start, length, color)
-
-        animation.valueChanged.connect(apply)
-        animation.finished.connect(lambda: self._paint_solid(start, length, end))
-        self._commit_anim = animation
-        animation.start()
+        self._commit_tween = (start, length, time.monotonic())
+        self._paint_solid(start, length, self._partial_color)
+        self._ensure_anim_timer()
 
     def _commit_live(self, text: str, start: float) -> None:
         self._reveal_timer.stop()
         self._flush_pending()
         self._stop_token_anims(finalize=False)
+        self._caret_timer.stop()
 
         matcher = difflib.SequenceMatcher(
             None, self._partial_text, text, autojunk=False
@@ -956,17 +1729,20 @@ class TranscriptView(QTextEdit):
 
         text_start = self._live_start_pos
         if self._timestamps:
+            stamp = f"{_stamp(start)}   "
             cursor = QTextCursor(self.document())
             cursor.setPosition(text_start)
-            cursor.insertText(f"{_stamp(start)}   ", self._stamp_fmt)
-            text_start += len(f"{_stamp(start)}   ")
+            cursor.insertText(stamp, self._stamp_fmt)
+            text_start += len(stamp)
 
         total = len(text)
         self._tween_to_final(text_start, total)
         self._committed_len = text_start + total
         self._blocks.append((text, start))
+        self._committed_words += _word_total(text)
         self._partial_active = False
         self._partial_text = ""
+        self._partial_words = 0
         self._live_target = ""
         self._live_pending = ""
         self._pending_commit = None
@@ -984,8 +1760,10 @@ class TranscriptView(QTextEdit):
         cursor.insertText(text, self._final_fmt)
         self._committed_len = cursor.position()
         self._blocks.append((text, start))
+        self._committed_words += _word_total(text)
         self._after_change()
-        self._animate_text(text_start, len(text), theme.TEXT)
+        if not self._batching:
+            self._animate_text(text_start, len(text), theme.TEXT)
 
     def add_final(self, text: str, start: float = 0.0) -> None:
         text = text.strip()
@@ -1026,28 +1804,44 @@ class TranscriptView(QTextEdit):
         if text.strip():
             self.add_final(text)
 
-    def clear_transcript(self) -> None:
+    def _clear_state(self) -> None:
         self._reveal_timer.stop()
+        self._caret_timer.stop()
         self._stop_token_anims(finalize=False)
         self._stop_commit_anim()
         self._stop_text_animation()
         self._committed_len = 0
         self._partial_active = False
         self._partial_text = ""
+        self._partial_from = 0.0
         self._live_target = ""
         self._live_pending = ""
         self._pending_commit = None
         self._live_start_pos = 0
+        self._live_styled = False
+        self._live_rtl = False
+        self._live_block_number = -1
         self._blocks = []
+        self._committed_words = 0
+        self._partial_words = 0
+        self._caret_on = True
+
+    def clear_transcript(self) -> None:
+        self._clear_state()
         super().clear()
         self._after_change()
 
     # ---------------------------------------------------------------- helpers
     def _blink(self) -> None:
         if not self._partial_active:
+            self._caret_timer.stop()
             return
         self._caret_on = not self._caret_on
-        self.viewport().update()
+        cursor = QTextCursor(self.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        rect = self.cursorRect(cursor)
+        # Repaint only the caret strip rather than the whole transcript.
+        self.viewport().update(rect.adjusted(-2, -3, 8, 3))
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
@@ -1070,28 +1864,26 @@ class TranscriptView(QTextEdit):
         )
         painter.end()
 
-    def _after_change(self) -> None:
-        block = self.document().firstBlock()
-        fmt = QTextBlockFormat()
-        height = QTextBlockFormat.LineHeightTypes.ProportionalHeight.value
-        while block.isValid():
-            rtl = bool(_RTL_CHARS.search(block.text()))
-            fmt.setLayoutDirection(
-                Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight
-            )
-            fmt.setAlignment(
-                (Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft)
-                | Qt.AlignmentFlag.AlignAbsolute
-            )
-            # Persian and Arabic scripts need more leading than Latin text.
-            fmt.setLineHeight(184 if rtl else 158, height)
-            fmt.setTopMargin(0 if block.blockNumber() == 0 else 18)
-            cursor = QTextCursor(block)
-            cursor.setBlockFormat(fmt)
-            block = block.next()
+    def _after_change(self, full: bool = False) -> None:
+        if full:
+            self._style_all_blocks()
+            block = self.document().lastBlock()
+            if block.isValid():
+                self._live_rtl = bool(_RTL_CHARS.search(block.text()))
+                self._live_block_number = block.blockNumber()
+                self._live_styled = True
+            else:
+                self._live_styled = False
+        else:
+            # Only the trailing block can have changed RTL direction.
+            self._format_live_block()
         self._caret_on = True
+        if self._batching:
+            return
         if self._stick:
             QTimer.singleShot(0, self._to_bottom)
+        elif not self._jump_shown and self.verticalScrollBar().maximum() > 16:
+            self._set_jump_visible(True)
         self.changed.emit()
 
     def _to_bottom(self) -> None:
@@ -1102,14 +1894,15 @@ class TranscriptView(QTextEdit):
             bar.setValue(target)
             self._auto_scrolling = False
             return
-        if self._scroll_anim is not None:
-            self._scroll_anim.stop()
-        animation = QPropertyAnimation(bar, b"value", self)
-        animation.setDuration(190)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        if self._scroll_anim is None:
+            animation = QPropertyAnimation(bar, b"value", self)
+            animation.setDuration(190)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self._scroll_anim = animation
+        animation = self._scroll_anim
+        animation.stop()
         animation.setStartValue(bar.value())
         animation.setEndValue(target)
-        self._scroll_anim = animation
         animation.start()
 
     def _on_scroll(self, value: int) -> None:
@@ -1120,10 +1913,72 @@ class TranscriptView(QTextEdit):
             and self._scroll_anim.state() == QAbstractAnimation.State.Running
         ):
             return
-        self._stick = value >= self.verticalScrollBar().maximum() - 6
+        bar = self.verticalScrollBar()
+        self._stick = value >= bar.maximum() - 6
+        self._set_jump_visible(
+            (not self._stick) and bar.maximum() > 16 and not self.is_empty()
+        )
+
+    def _position_jump(self) -> None:
+        viewport = self.viewport()
+        self._jump.adjustSize()
+        x = max(8, (viewport.width() - self._jump.width()) // 2)
+        y = max(8, viewport.height() - self._jump.height() - 12)
+        self._jump.move(x, y)
+
+    def _set_jump_visible(self, show: bool) -> None:
+        show = bool(show)
+        if show == self._jump_shown:
+            if show:
+                self._position_jump()
+            return
+        self._jump_shown = show
+        if self._jump_anim is not None:
+            self._jump_anim.stop()
+            self._jump_anim = None
+        if show:
+            self._position_jump()
+            self._jump.show()
+            self._jump.raise_()
+            if not self._animated:
+                self._jump_effect.setOpacity(1.0)
+                return
+            start = float(self._jump_effect.opacity())
+            animation = QPropertyAnimation(self._jump_effect, b"opacity", self)
+            animation.setDuration(160)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            animation.setStartValue(start)
+            animation.setEndValue(1.0)
+            self._jump_anim = animation
+            animation.start()
+            return
+        if not self._animated:
+            self._jump_effect.setOpacity(0.0)
+            self._jump.hide()
+            return
+        start = float(self._jump_effect.opacity())
+        animation = QPropertyAnimation(self._jump_effect, b"opacity", self)
+        animation.setDuration(130)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setStartValue(start)
+        animation.setEndValue(0.0)
+        animation.finished.connect(self._hide_jump_if_idle)
+        self._jump_anim = animation
+        animation.start()
+
+    def _hide_jump_if_idle(self) -> None:
+        if not self._jump_shown:
+            self._jump.hide()
+
+    def _jump_latest(self) -> None:
+        self._stick = True
+        self._set_jump_visible(False)
+        self._to_bottom()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if self._jump_shown:
+            self._position_jump()
         if self._stick:
             self._to_bottom()
 
@@ -1133,6 +1988,9 @@ class TranscriptView(QTextEdit):
     def committed_text(self) -> str:
         return " ".join(text for text, _ in self._blocks).strip()
 
+    def last_final_text(self) -> str:
+        return self._blocks[-1][0] if self._blocks else ""
+
     def pending_final_text(self) -> str | None:
         return self._pending_commit[0] if self._pending_commit else None
 
@@ -1140,9 +1998,9 @@ class TranscriptView(QTextEdit):
         return self.document().toPlainText().strip()
 
     def word_count(self) -> int:
-        return len(
-            re.findall(r"[\w\u200c'’-]+", self.plain_text(), flags=re.UNICODE)
-        )
+        # Maintained incrementally; avoids regex-scanning the full document on
+        # every reveal tick while the reader is typing.
+        return self._committed_words + self._partial_words
 
     def copy_all(self) -> str:
         text = self.plain_text()
@@ -1169,24 +2027,17 @@ class TranscriptView(QTextEdit):
         return None
 
     def restore(self, blocks: list[tuple[str, float]], partial: tuple[str, float] | None = None) -> None:
-        self._reveal_timer.stop()
-        self._stop_token_anims(finalize=False)
-        self._stop_commit_anim()
-        self._stop_text_animation()
-        self._committed_len = 0
-        self._partial_active = False
-        self._partial_text = ""
-        self._live_target = ""
-        self._live_pending = ""
-        self._pending_commit = None
-        self._live_start_pos = 0
-        self._blocks = []
+        self._clear_state()
         super().clear()
-        for text, start in blocks:
-            self.add_final(text, start)
-        if partial:
-            self.set_partial(*partial)
-        self._after_change()
+        self._batching = True
+        try:
+            for text, start in blocks:
+                self.add_final(text, start)
+            if partial:
+                self.set_partial(*partial)
+        finally:
+            self._batching = False
+        self._after_change(full=True)
 
     def update_block(self, index: int, text: str) -> None:
         if 0 <= index < len(self._blocks):
@@ -1194,10 +2045,38 @@ class TranscriptView(QTextEdit):
             self._blocks[index] = (text.strip(), start)
             self.restore(self._blocks, self.partial_state())
 
+    # ------------------------------------------------------- hover paragraph UI
+    def _apply_hover_opacity(self, value) -> None:
+        opacity = float(value)
+        self._hover_effect_copy.setOpacity(opacity)
+        self._hover_effect_edit.setOpacity(opacity)
+
+    def _show_hover_controls(self) -> None:
+        if not self._animated:
+            self._hover_anim = None
+            self._apply_hover_opacity(1.0)
+            return
+        if self._hover_anim is not None:
+            self._hover_anim.stop()
+        animation = QVariantAnimation(self)
+        animation.setDuration(130)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setStartValue(float(self._hover_effect_copy.opacity()))
+        animation.setEndValue(1.0)
+        animation.valueChanged.connect(self._apply_hover_opacity)
+        self._hover_anim = animation
+        animation.start()
+
     def _hide_hover(self) -> None:
+        if self._hover_anim is not None:
+            self._hover_anim.stop()
+            self._hover_anim = None
+        self._hover_effect_copy.setOpacity(0.0)
+        self._hover_effect_edit.setOpacity(0.0)
         self._hover_copy.hide()
         self._hover_edit.hide()
         self._hover_index = -1
+        self._hover_geometry = None
 
     def _copy_hovered(self) -> None:
         if 0 <= self._hover_index < len(self._blocks):
@@ -1212,28 +2091,35 @@ class TranscriptView(QTextEdit):
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         super().mouseMoveEvent(event)
-        block = self.cursorForPosition(event.position().toPoint()).block()
+        pos = event.position().toPoint()
+        block = self.cursorForPosition(pos).block()
         index = block.blockNumber()
         if index < 0 or index >= len(self._blocks):
-            self._hide_hover()
+            if self._hover_index >= 0:
+                self._hide_hover()
             return
-        self._hover_index = index
         rect = self.cursorRect(QTextCursor(block))
         text = self._blocks[index][0]
         rtl = bool(_RTL_CHARS.search(text))
         width = 92
         x = 8 if rtl else max(8, self.viewport().width() - width - 10)
         y = max(2, rect.top() - 1)
+        if self._hover_index == index and self._hover_geometry == (x, y):
+            return
+        self._hover_index = index
+        self._hover_geometry = (x, y)
         self._hover_copy.setGeometry(x, y, 44, 22)
         self._hover_edit.setGeometry(x + 48, y, 44, 22)
         self._hover_copy.show()
         self._hover_edit.show()
         self._hover_copy.raise_()
         self._hover_edit.raise_()
+        self._show_hover_controls()
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         super().leaveEvent(event)
-        self._hide_hover()
+        if self._hover_index >= 0:
+            self._hide_hover()
 
     # ------------------------------------------------------------------- menu
     def _menu(self, pos) -> None:
@@ -1254,6 +2140,7 @@ class TranscriptView(QTextEdit):
         act_clear.triggered.connect(self.clear_transcript)
         menu.exec(self.mapToGlobal(pos))
 
+
 # --------------------------------------------------------------------- search
 class SearchBar(QFrame):
     """Small in-card find bar with match count."""
@@ -1267,6 +2154,7 @@ class SearchBar(QFrame):
         super().__init__(parent)
         self.setObjectName("searchBar")
         self.setFixedHeight(40)
+        self.setProperty("focused", False)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 4, 6, 4)
         layout.setSpacing(6)
@@ -1275,8 +2163,9 @@ class SearchBar(QFrame):
         self.edit.setObjectName("searchEdit")
         self.edit.setPlaceholderText("Search transcript")
         self.edit.setClearButtonEnabled(True)
-        self.edit.textChanged.connect(lambda text: self.query_changed.emit(text))
+        self.edit.textChanged.connect(self.query_changed.emit)
         self.edit.returnPressed.connect(self.next_requested.emit)
+        self.edit.installEventFilter(self)
 
         self.count = QLabel("")
         self.count.setObjectName("searchCount")
@@ -1285,12 +2174,15 @@ class SearchBar(QFrame):
 
         prev = QPushButton("↑")
         nxt = QPushButton("↓")
-        close = QPushButton("✕")
+        close = QPushButton("×")
         for button, tip in ((prev, "Previous match"), (nxt, "Next match"), (close, "Close")):
             button.setObjectName("searchButton")
             button.setFixedSize(26, 26)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setToolTip(tip)
+        prev.setAccessibleName("Previous match")
+        nxt.setAccessibleName("Next match")
+        close.setAccessibleName("Close search")
         prev.clicked.connect(self.previous_requested.emit)
         nxt.clicked.connect(self.next_requested.emit)
         close.clicked.connect(self.close_bar)
@@ -1301,6 +2193,17 @@ class SearchBar(QFrame):
         layout.addWidget(nxt)
         layout.addWidget(close)
         self.hide()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched is self.edit and event.type() in (
+            QEvent.Type.FocusIn,
+            QEvent.Type.FocusOut,
+        ):
+            self.setProperty("focused", event.type() == QEvent.Type.FocusIn)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            self.update()
+        return super().eventFilter(watched, event)
 
     def open(self) -> None:
         self.show()
@@ -1333,7 +2236,7 @@ class Banner(QFrame):
         self._anim: QPropertyAnimation | None = None
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(14, 6, 8, 6)
+        layout.setContentsMargins(16, 6, 8, 6)
         layout.setSpacing(10)
 
         self._message = QLabel("")
@@ -1348,13 +2251,17 @@ class Banner(QFrame):
 
         self._retry = QPushButton("Retry")
         self._retry.setObjectName("bannerAction")
+        self._retry.setCursor(Qt.CursorShape.PointingHandCursor)
         self._retry.clicked.connect(self.retry_requested.emit)
         self._details = QPushButton("Details")
         self._details.setObjectName("bannerAction")
+        self._details.setCursor(Qt.CursorShape.PointingHandCursor)
         self._details.clicked.connect(self.details_requested.emit)
-        self._close = QPushButton("✕")
+        self._close = QPushButton("×")
         self._close.setObjectName("bannerClose")
+        self._close.setCursor(Qt.CursorShape.PointingHandCursor)
         self._close.setFixedSize(24, 24)
+        self._close.setToolTip("Dismiss")
         self._close.clicked.connect(self.hide_banner)
 
         layout.addWidget(self._message, 1)
@@ -1369,6 +2276,9 @@ class Banner(QFrame):
 
     def _animate(self, height: int) -> None:
         if not self._animated:
+            if self._anim is not None:
+                self._anim.stop()
+                self._anim = None
             self.setMaximumHeight(height)
             self.setVisible(height > 0)
             return
@@ -1422,12 +2332,14 @@ class MiniOverlay(QWidget):
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.resize(500, 132)
+        self.resize(500, 136)
         self._drag = None
+        self._last_final = ""
+        self._last_partial = ""
 
         shell = QFrame(self)
         shell.setObjectName("miniShell")
-        shell.setGeometry(0, 0, 500, 132)
+        shell.setGeometry(0, 0, 500, 136)
         self._shell = shell
 
         layout = QVBoxLayout(shell)
@@ -1435,15 +2347,17 @@ class MiniOverlay(QWidget):
         layout.setSpacing(4)
 
         header = QHBoxLayout()
-        mark = Mark(14)
+        header.setSpacing(6)
+        self._mark = Mark(14, animated=True, interval=72)
         title = QLabel("VOX · LIVE")
         title.setObjectName("miniTitle")
-        close = QPushButton("✕")
+        close = QPushButton("×")
         close.setObjectName("miniClose")
         close.setFixedSize(20, 20)
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setToolTip("Hide live overlay")
         close.clicked.connect(self.close_overlay)
-        header.addWidget(mark)
-        header.addSpacing(6)
+        header.addWidget(self._mark)
         header.addWidget(title)
         header.addStretch(1)
         header.addWidget(close)
@@ -1459,9 +2373,16 @@ class MiniOverlay(QWidget):
         layout.addWidget(self._final, 1)
         layout.addWidget(self._partial, 1)
 
+    def set_animated(self, animated: bool) -> None:
+        self._mark.set_animated(animated)
+
     def update_text(self, final: str, partial: str) -> None:
-        self._final.setText(final)
-        self._partial.setText(partial)
+        if final != self._last_final:
+            self._last_final = final
+            self._final.setText(final)
+        if partial != self._last_partial:
+            self._last_partial = partial
+            self._partial.setText(partial)
 
     def close_overlay(self) -> None:
         self.hide()
@@ -1487,43 +2408,60 @@ class CardFrame(QFrame):
         super().__init__(parent)
         self.setObjectName("card")
         self._live = False
+        self._animated = True
         self._phase = 0.0
         self._timer = QTimer(self)
-        self._timer.setInterval(60)
+        self._timer.setInterval(72)
         self._timer.timeout.connect(self._tick)
 
     def set_live(self, live: bool, animated: bool = True) -> None:
-        self._live = live
-        if live and animated:
-            self._timer.start()
+        self._live = bool(live)
+        self._animated = bool(animated)
+        if self._live and self._animated and self.isVisible():
+            if not self._timer.isActive():
+                self._timer.start()
         else:
             self._timer.stop()
             self._phase = 0.0
-            self.update()
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._live and self._animated and not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
 
     def _tick(self) -> None:
-        self._phase = (self._phase + 0.07) % 6.28318
+        self._phase = (self._phase + 0.085) % (2 * math.pi)
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        import math
-
         super().paintEvent(event)
         if not self._live:
             return
-        pulse = 0.5 + 0.5 * math.sin(self._phase)
-        start = QColor(theme.BORDER)
-        end = QColor("#39481E")
-        color = QColor(
-            int(start.red() + (end.red() - start.red()) * pulse),
-            int(start.green() + (end.green() - start.green()) * pulse),
-            int(start.blue() + (end.blue() - start.blue()) * pulse),
-        )
+        if self._timer.isActive():
+            pulse = 0.5 + 0.5 * math.sin(self._phase)
+        else:
+            # Reduced motion: a steady, understated accent edge.
+            pulse = 0.55
+        color = _mix(QColor(theme.BORDER), QColor("#4E6328"), 0.30 + 0.70 * pulse)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         pen = QPen(color)
-        pen.setWidth(1)
+        pen.setWidthF(1.1)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 12, 12)
+        painter.drawRoundedRect(
+            QRectF(0.55, 0.55, self.width() - 1.1, self.height() - 1.1), 13.5, 13.5
+        )
+        # Thin, low-contrast sheen along the top edge.
+        sheen = QLinearGradient(18.0, 0.0, self.width() - 18.0, 0.0)
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 0))
+        sheen.setColorAt(0.5, QColor(255, 255, 255, int(14 + 16 * pulse)))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.setPen(QPen(sheen, 1.0))
+        painter.drawLine(QPointF(18.0, 1.2), QPointF(self.width() - 18.0, 1.2))
         painter.end()

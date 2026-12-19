@@ -134,6 +134,7 @@ class Engine(threading.Thread):
         self._partial: Job | None = None
         self._stopping = False
         self._detected_language: str | None = None
+        self._last_partial: tuple[int, str] | None = None
 
         self._model = None
         self.device = "cpu"
@@ -198,7 +199,7 @@ class Engine(threading.Thread):
         return sherpa_onnx.OfflineRecognizer.from_nemo_ctc(
             model=str(model_path),
             tokens=str(tokens_path),
-            num_threads=max(1, min(4, os.cpu_count() or 2)),
+            num_threads=max(1, min(4, (os.cpu_count() or 2) // 2)),
             decoding_method="greedy_search",
         )
 
@@ -225,12 +226,18 @@ class Engine(threading.Thread):
                 return
             if not text:
                 continue
+            if job.kind == "partial":
+                # Skip unchanged previews so the UI thread is not woken up
+                # (and relaid out) when the decoder returns the same words.
+                if self._last_partial == (job.seg_id, text):
+                    continue
+                self._last_partial = (job.seg_id, text)
             self._on_event(job.kind, job.seg_id, text, job.start)
 
     def _next_job(self) -> Job | None:
         with self._cv:
             while not self._stopping and not self._finals and self._partial is None:
-                self._cv.wait(0.25)
+                self._cv.wait()
             if self._stopping:
                 return None
             if self._finals:
@@ -398,7 +405,8 @@ class Segmenter:
     # ------------------------------------------------------------------ frame
     def _process(self, frame: np.ndarray) -> None:
         self._pos += FRAME / SR
-        rms = float(np.sqrt(np.mean(np.square(frame, dtype=np.float64))))
+        flat = frame.reshape(-1)
+        rms = math.sqrt(float(np.dot(flat, flat)) / flat.size)
         db = 20.0 * math.log10(rms + 1e-10)
 
         # Track the noise floor slowly, only while it is quiet.
@@ -447,7 +455,14 @@ class Segmenter:
             and self._voiced >= self._next_partial
             and self._silence < 0.3
         ):
-            self._next_partial = self._voiced + 0.9
+            # Each preview decodes the whole utterance so far, so a fixed 0.9 s
+            # cadence gets quadratically more expensive as the sentence grows.
+            # Spread previews out with the segment length: the first few still
+            # arrive every ~0.9 s, while an 18 s utterance issues ~8 decodes
+            # instead of ~19. The final decode is untouched, so accuracy and
+            # committed text are identical; only redundant preview work drops.
+            spacing = max(0.9, min(3.0, self._voiced * 0.35))
+            self._next_partial = self._voiced + spacing
             self._engine.submit_partial(
                 self._seg_id,
                 np.concatenate(self._buf),

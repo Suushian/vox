@@ -11,8 +11,6 @@ import time
 from pathlib import Path
 from typing import Callable
 
-import requests
-
 from app.config import MODELS, models_dir
 
 REPOS = {
@@ -123,8 +121,14 @@ def free_space() -> int:
 
 def disk_usage() -> int:
     total = 0
-    for folder in models_dir().iterdir() if models_dir().exists() else []:
-        if folder.is_dir() and not folder.name.startswith("models--") and folder.name != "blobs":
+    root = models_dir()
+    for folder in root.iterdir() if root.exists() else []:
+        if (
+            folder.is_dir()
+            and not folder.name.startswith(".")
+            and not folder.name.startswith("models--")
+            and folder.name != "blobs"
+        ):
             for path in folder.rglob("*"):
                 if path.is_file():
                     total += path.stat().st_size
@@ -145,6 +149,10 @@ def download(
     Returns True on success, False when cancelled. Raises RuntimeError on a
     network/size error.
     """
+    # Imported lazily: startup never needs the HTTP stack until a download is
+    # actually requested, which keeps idle memory and launch time lower.
+    import requests
+
     repo = REPOS.get(name)
     if not repo:
         raise RuntimeError(f"Unknown model: {name}")

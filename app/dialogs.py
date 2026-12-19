@@ -28,17 +28,17 @@ class DownloadTask(QThread):
     def __init__(self, name: str, parent=None) -> None:
         super().__init__(parent)
         self.name = name
-        self._stop = False
+        self._cancelled = False
 
     def cancel(self) -> None:
-        self._stop = True
+        self._cancelled = True
 
     def run(self) -> None:
         try:
             ok = models.download(
                 self.name,
                 lambda done, total, speed: self.progress.emit(self.name, done, total, speed),
-                lambda: self._stop,
+                lambda: self._cancelled,
             )
         except Exception as exc:
             self.failed.emit(self.name, str(exc))
@@ -87,9 +87,10 @@ class ModelRow(QFrame):
         self.action.clicked.connect(self._on_action)
 
         self.remove = QPushButton("Delete")
-        self.remove.setObjectName("modelAction")
+        self.remove.setObjectName("modelDelete")
         self.remove.setFixedHeight(30)
         self.remove.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.remove.setToolTip("Delete the downloaded model files")
         self.remove.clicked.connect(lambda: self.delete.emit(self.name))
 
         top.addWidget(title)
@@ -114,11 +115,13 @@ class ModelRow(QFrame):
         if self._busy:
             self.meta.setText(f"Downloading · {size}")
             self.action.setText("Cancel")
+            self.action.setToolTip("Cancel download")
             self.remove.setVisible(False)
             self.remove.setEnabled(False)
         elif ready:
             self.meta.setText(f"Downloaded · {size}")
             self.action.setText("Re-download")
+            self.action.setToolTip("Download this model again")
             self.remove.setVisible(True)
             self.remove.setEnabled(True)
             self.progress.hide()
@@ -128,6 +131,11 @@ class ModelRow(QFrame):
                 f"{size}" + (f" · {models.human_size(partial)} paused" if partial else " · not downloaded")
             )
             self.action.setText("Resume" if partial else "Download")
+            self.action.setToolTip(
+                "Resume the interrupted download"
+                if partial
+                else f"Download this model ({size})"
+            )
             self.remove.setVisible(False)
             self.remove.setEnabled(False)
             self.progress.hide()

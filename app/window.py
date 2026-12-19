@@ -139,6 +139,8 @@ class MainWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setMinimumSize(880, 560)
         self.resize(1000, 720)
+        self._last_word_count = -1
+        self._last_is_empty: bool | None = None
 
         self._build()
         self.view.changed.connect(self._update_stats)
@@ -230,45 +232,18 @@ class MainWindow(QWidget):
         layout.addWidget(version)
         layout.addStretch(1)
 
-        menu = QPushButton("⋯")
+        menu = widgets.ChromeButton("menu", tooltip="Menu")
         self._menu_btn = menu
-        menu.setObjectName("chrome")
-        menu.setFixedSize(30, 26)
-        menu.setCursor(Qt.CursorShape.PointingHandCursor)
-        menu.setToolTip("More")
         menu.clicked.connect(self._open_menu)
 
-        self._max_btn = QPushButton("□")
-        self._max_btn.setObjectName("chrome")
-        self._max_btn.setFixedSize(30, 26)
-        self._max_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._max_btn.setToolTip("Maximise")
+        self._max_btn = widgets.ChromeButton("max", tooltip="Maximise")
         self._max_btn.clicked.connect(self._toggle_max)
 
-        minimize = QPushButton("–")
-        minimize.setObjectName("chrome")
-        minimize.setToolTip("Minimise")
+        minimize = widgets.ChromeButton("min", tooltip="Minimise")
         minimize.clicked.connect(self.showMinimized)
 
-        close = QPushButton("✕")
-        close.setObjectName("chromeClose")
-        close.setCursor(Qt.CursorShape.PointingHandCursor)
-        close.setFixedSize(30, 26)
-        close.setStyleSheet(
-            "QPushButton{background:transparent;border:none;border-radius:7px;"
-            "color:#4E545C;font-size:12px;padding:0;}"
-            "QPushButton:hover{background:#2A1416;color:#FF7A7A;}"
-        )
-        close.setToolTip("Close")
+        close = widgets.ChromeButton("close", tooltip="Close")
         close.clicked.connect(self.close)
-
-        minimize.setCursor(Qt.CursorShape.PointingHandCursor)
-        minimize.setFixedSize(30, 26)
-        minimize.setStyleSheet(
-            "QPushButton{background:transparent;border:none;border-radius:7px;"
-            "color:#4E545C;font-size:14px;padding:0 0 3px 0;}"
-            "QPushButton:hover{background:#16181D;color:#E9EBEE;}"
-        )
 
         layout.addWidget(menu)
         layout.addWidget(self._max_btn)
@@ -296,11 +271,9 @@ class MainWindow(QWidget):
         layout.addWidget(self._meter)
         layout.addStretch(1)
 
-        self._refresh_btn = QPushButton("⟳")
-        self._refresh_btn.setObjectName("icon")
-        self._refresh_btn.setFixedSize(30, 30)
-        self._refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._refresh_btn = widgets.RefreshButton()
         self._refresh_btn.setToolTip("Refresh output devices")
+        self._refresh_btn.setAccessibleName("Refresh output devices")
         self._refresh_btn.clicked.connect(self.refresh_devices)
 
         self._device_select = widgets.Select()
@@ -387,39 +360,61 @@ class MainWindow(QWidget):
         self._empty.setGraphicsEffect(self._empty_effect)
         empty_layout = QVBoxLayout(self._empty)
         empty_layout.setContentsMargins(24, 24, 24, 24)
-        empty_layout.setSpacing(10)
+        empty_layout.setSpacing(0)
         empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        badge = QFrame()
+        badge.setObjectName("emptyBadge")
+        badge.setFixedSize(74, 74)
+        badge_layout = QVBoxLayout(badge)
+        badge_layout.setContentsMargins(0, 0, 0, 0)
+        badge_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_mark = widgets.Mark(32, animated=False, interval=95)
+        badge_layout.addWidget(self._empty_mark, 0, Qt.AlignmentFlag.AlignCenter)
+
         empty_title = QLabel("Ready when you are")
+        empty_title.setObjectName("emptyTitle")
         empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_title.setFont(widgets.ui_font(15, weight=QFont.Weight.DemiBold))
-        empty_title.setStyleSheet(f"color:{theme.TEXT_DIM};")
         self._empty_title = empty_title
 
         empty_sub = QLabel("Start listening, then play anything on this PC.")
+        empty_sub.setObjectName("emptySub")
         empty_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_sub.setFont(widgets.ui_font(12))
-        empty_sub.setStyleSheet(f"color:{theme.FAINT};")
+        empty_sub.setWordWrap(True)
+        empty_sub.setMaximumWidth(430)
         self._empty_sub = empty_sub
 
-        chip = QLabel("Ctrl  +  Space")
-        chip.setObjectName("chip")
-        chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        chip.setFont(widgets.ui_font(11))
-        chip.setFixedHeight(24)
-        chip.setStyleSheet(
-            f"color:{theme.MUTED};border:1px solid {theme.BORDER};"
-            "border-radius:6px;padding:0 9px;background:transparent;"
-        )
-        chip_row = QHBoxLayout()
-        chip_row.setContentsMargins(0, 6, 0, 0)
-        chip_row.addStretch(1)
-        chip_row.addWidget(chip)
-        chip_row.addStretch(1)
+        key_row = QHBoxLayout()
+        key_row.setContentsMargins(0, 0, 0, 0)
+        key_row.setSpacing(6)
+        key_ctrl = QLabel("Ctrl")
+        key_ctrl.setObjectName("keycap")
+        key_ctrl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        key_ctrl.setFixedHeight(24)
+        key_plus = QLabel("+")
+        key_plus.setObjectName("keyPlus")
+        key_plus.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        key_space = QLabel("Space")
+        key_space.setObjectName("keycap")
+        key_space.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        key_space.setFixedHeight(24)
+        key_hint = QLabel("toggle listening")
+        key_hint.setObjectName("keyHint")
+        key_row.addStretch(1)
+        key_row.addWidget(key_ctrl)
+        key_row.addWidget(key_plus)
+        key_row.addWidget(key_space)
+        key_row.addSpacing(4)
+        key_row.addWidget(key_hint)
+        key_row.addStretch(1)
 
+        empty_layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addSpacing(16)
         empty_layout.addWidget(empty_title)
-        empty_layout.addWidget(empty_sub)
-        empty_layout.addLayout(chip_row)
+        empty_layout.addSpacing(7)
+        empty_layout.addWidget(empty_sub, 0, Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addSpacing(18)
+        empty_layout.addLayout(key_row)
         grid.addWidget(self._empty, 0, 0, Qt.AlignmentFlag.AlignCenter)
         return card
 
@@ -437,19 +432,20 @@ class MainWindow(QWidget):
         self._copy_btn.setObjectName("ghost")
         self._copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._copy_btn.setFixedHeight(38)
+        self._copy_btn.setToolTip("Copy transcript or selection (Ctrl+Shift+C)")
         self._copy_btn.clicked.connect(self._copy)
 
         self._clear_btn = QPushButton("Clear")
         self._clear_btn.setObjectName("ghost")
         self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._clear_btn.setFixedHeight(38)
+        self._clear_btn.setToolTip("Clear transcript (Ctrl+K, Ctrl+Z to undo)")
         self._clear_btn.clicked.connect(self._clear)
 
-        self._start_btn = QPushButton("Start listening")
-        self._start_btn.setObjectName("primary")
-        self._start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._start_btn = widgets.StartButton("Start listening")
         self._start_btn.setFixedHeight(42)
-        self._start_btn.setFixedWidth(152)
+        self._start_btn.setFixedWidth(158)
+        self._start_btn.setToolTip("Start or stop listening (Ctrl+Space)")
         self._start_btn.clicked.connect(self._toggle)
 
         layout.addWidget(self._hint)
@@ -724,7 +720,7 @@ class MainWindow(QWidget):
 
         self._start_btn.setText("Stop listening" if running else "Start listening")
         self._start_btn.setProperty("state", "stop" if running else "idle")
-        self._restyle(self._start_btn)
+        self._start_btn.set_listening(running, animated=not self.settings.reduced_motion)
         self._start_btn.setEnabled(bool(self._devices))
 
         self._device_select.setEnabled(not running)
@@ -780,7 +776,6 @@ class MainWindow(QWidget):
             return
         self._undo_snapshot = None
         self.view.set_partial(text, start)
-        self._update_stats()
 
     def _on_final(self, _seg_id: int, text: str, start: float) -> None:
         if not self._running:
@@ -793,7 +788,6 @@ class MainWindow(QWidget):
             if pending:
                 prompt = f"{prompt} {pending}".strip()
             self._segmenter.set_prompt(prompt)
-        self._update_stats()
 
     def _on_status(self, state: str, message: str) -> None:
         if state == "loading":
@@ -849,6 +843,10 @@ class MainWindow(QWidget):
             self._status.setText(_elide(message or "Error", 22))
             self._status.setStyleSheet(f"color:{theme.DANGER};")
             self._status.setToolTip(message)
+            self._set_empty_copy(
+                "Something needs attention",
+                "Check the message below — the log has the full details.",
+            )
 
     def _set_empty_copy(self, title: str, subtitle: str) -> None:
         self._empty_title.setText(title)
@@ -867,8 +865,12 @@ class MainWindow(QWidget):
 
     def _update_stats(self) -> None:
         words = self.view.word_count()
-        self._words_label.setText(f"{words:,} " + ("word" if words == 1 else "words"))
         empty = self.view.is_empty()
+        if words == self._last_word_count and empty == self._last_is_empty:
+            return
+        self._last_word_count = words
+        self._last_is_empty = empty
+        self._words_label.setText(f"{words:,} " + ("word" if words == 1 else "words"))
         self._set_empty_visible(empty)
         has_text = words > 0
         self._copy_btn.setEnabled(has_text)
@@ -964,7 +966,7 @@ class MainWindow(QWidget):
         super().changeEvent(event)
         if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "_max_btn"):
             maximized = self.isMaximized()
-            self._max_btn.setText("❐" if maximized else "□")
+            self._max_btn.set_kind("restore" if maximized else "max")
             self._max_btn.setToolTip("Restore" if maximized else "Maximise")
             self._shell.setProperty("maximized", "true" if maximized else "false")
             self._restyle(self._shell)
@@ -1016,6 +1018,11 @@ class MainWindow(QWidget):
         self._model_select.set_animated(animated)
         self._device_select.set_animated(animated)
         self._language_select.set_animated(animated)
+        self._refresh_btn.set_animated(animated)
+        self._start_btn.set_animated(animated)
+        self._empty_mark.set_animated(animated)
+        if self._mini is not None:
+            self._mini.set_animated(animated)
 
     def _set_reduced_motion(self, enabled: bool) -> None:
         self.settings.reduced_motion = bool(enabled)
@@ -1071,8 +1078,10 @@ class MainWindow(QWidget):
         if enabled:
             if self._mini is None:
                 self._mini = widgets.MiniOverlay()
+                self._mini.set_animated(not self.settings.reduced_motion)
                 self._mini.closed.connect(self._mini_closed)
                 self.view.changed.connect(self._update_mini)
+            self._mini.set_animated(not self.settings.reduced_motion)
             self._mini.show()
             self._mini.raise_()
             self._update_mini()
@@ -1091,8 +1100,7 @@ class MainWindow(QWidget):
     def _update_mini(self) -> None:
         if self._mini is None or not self._mini.isVisible():
             return
-        blocks = self.view.blocks()
-        final = blocks[-1][0] if blocks else ""
+        final = self.view.last_final_text()
         partial = self.view.partial_state()
         self._mini.update_text(final[-240:], (partial[0] if partial else "")[-240:])
 
@@ -1340,7 +1348,11 @@ class MainWindow(QWidget):
         animation.start()
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if isinstance(obj, QPushButton) and not self.settings.reduced_motion:
+        if (
+            isinstance(obj, QPushButton)
+            and not self.settings.reduced_motion
+            and obj.window() is self
+        ):
             if event.type() == QEvent.Type.MouseButtonPress:
                 self._animate_button(obj, 0.8, 80)
             elif event.type() == QEvent.Type.MouseButtonRelease:

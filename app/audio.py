@@ -79,7 +79,8 @@ class _StreamResampler:
 
     def process(self, block: np.ndarray) -> np.ndarray:
         if self._stream is not None:
-            return np.ascontiguousarray(self._stream.resample_chunk(block))
+            out = self._stream.resample_chunk(block)
+            return out if out.flags.c_contiguous else np.ascontiguousarray(out)
         return _resample(block, self._src, self._dst)
 
 
@@ -110,14 +111,16 @@ class LoopbackCapture(threading.Thread):
         self._on_audio = on_audio
         self._on_level = on_level
         self._on_error = on_error
-        self._stop = threading.Event()
+        # NB: do not name this ``_stop`` — that would shadow Thread._stop(),
+        # which threading relies on internally and join() calls.
+        self._stop_event = threading.Event()
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stop_event.set()
 
     @property
     def stopped(self) -> bool:
-        return self._stop.is_set()
+        return self._stop_event.is_set()
 
     def run(self) -> None:  # noqa: C901 - single linear capture loop
         try:
@@ -137,18 +140,21 @@ class LoopbackCapture(threading.Thread):
             with microphone.recorder(
                 samplerate=CAPTURE_SR, channels=2, blocksize=BLOCK_FRAMES
             ) as recorder:
-                while not self._stop.is_set():
+                while not self._stop_event.is_set():
                     block = recorder.record(numframes=BLOCK_FRAMES)
                     if block is None or len(block) == 0:
                         continue
                     data = np.asarray(block, dtype=np.float32)
-                    mono = data.mean(axis=1) if data.ndim > 1 else data
-                    mono = np.ascontiguousarray(mono.reshape(-1), dtype=np.float32)
+                    if data.ndim > 1:
+                        mono = data.mean(axis=1, dtype=np.float32)
+                    else:
+                        mono = data
+                    mono = np.ascontiguousarray(mono, dtype=np.float32).reshape(-1)
                     if mono.size == 0:
                         continue
-                    mono -= float(mono.mean())  # remove DC offset
+                    mono -= mono.mean(dtype=np.float32)  # remove DC offset
 
-                    rms = float(np.sqrt(np.mean(np.square(mono, dtype=np.float64))))
+                    rms = float(np.sqrt(np.mean(np.square(mono), dtype=np.float32)))
                     try:
                         self._on_level(min(1.0, rms))
                     except Exception:
@@ -156,5 +162,5 @@ class LoopbackCapture(threading.Thread):
 
                     self._on_audio(resampler.process(mono))
         except Exception as exc:  # device removed, session locked, etc.
-            if not self._stop.is_set():
+            if not self._stop_event.is_set():
                 self._on_error(f"Capture stopped — {exc}")

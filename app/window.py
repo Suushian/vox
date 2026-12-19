@@ -223,7 +223,9 @@ class MainWindow(QWidget):
         font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.4)
         wordmark.setFont(font)
         layout.addWidget(wordmark)
-        version = QLabel(f"v{config.VERSION} · {config.BUILD}")
+        version = QLabel(
+            f"v{config.VERSION}" + (f" · {config.BUILD}" if config.BUILD else "")
+        )
         version.setObjectName("version")
         layout.addWidget(version)
         layout.addStretch(1)

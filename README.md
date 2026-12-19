@@ -1,52 +1,118 @@
 # Vox
 
-**Real-time transcription of anything playing on your Windows PC — on-device, with a deliberately quiet interface.**
+**Real-time captions for anything your Windows PC is playing — local, private, and quiet enough to leave running all day.**
 
-Vox taps the Windows audio engine directly (WASAPI loopback), so it hears exactly what your speakers hear: calls, videos, streams, voice notes, anything. Speech is transcribed locally by [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and types itself into a clean, copy-ready panel. Nothing leaves the machine.
+Vox listens to the audio your computer is already producing: calls, lectures, streams, voice notes, videos, or a meeting you are not hosting. It converts that audio to text as it is spoken and types it into a calm, copy-ready panel. There is no bot to invite, no cloud account, and no audio ever leaves the machine.
 
-![Vox interface](docs/preview.png)
+It is built around two ideas. First, **captions should feel like reading, not waiting** — words appear one at a time, sentences settle in place, and the view never jumps or restarts. Second, **Persian deserves first-class treatment** — a dedicated Persian model, true right-to-left layout, Persian typography, and orthography normalisation are part of the core, not an afterthought.
+
+![Vox live transcription](docs/preview.png)
 
 ---
 
-## Highlights
+## Download
 
-- **System audio, not microphone** — WASAPI loopback capture; works with headphones and speakers alike.
-- **Live, not after-the-fact** — text appears as you speak (~1 s behind), then settles into a committed paragraph when the speaker pauses.
-- **Language control** — auto-detect, or pin English, Persian, Arabic, Spanish and ten more. Persian and Arabic render right-to-left with correct shaping and leading. Choosing **فارسی** switches to the bundled **Shenava Koochik** Persian model automatically.
-- **Accurate by default** — Whisper `small` with beam search on committed segments, contextual prompting from the previous sentence, hallucination and repetition filtering.
-- **Runs offline** — model weights download once, then transcription is fully local. No accounts, no API keys, no telemetry.
-- **Copy-paste throughout** — select any text with the mouse (`Ctrl+C`), copy everything (`Ctrl+Shift+C`), or use the Copy button and right-click menu. Plain text lands on the clipboard, ready for any editor.
-- **Ultra-minimal UI** — frameless dark window, one accent colour, no menus to learn. Model and output device are the only two choices you ever make.
-- **Ships as a folder-build `.exe`** — one `build_exe.bat` run produces `dist\Vox\Vox.exe`.
+**Vox 1.0.0 — Windows 10/11 (x64)**
+[Download the portable build](https://github.com/Suushian/vox/releases/latest) · `Vox-1.0.0-windows-x64.zip`
 
-## Desktop experience (r3)
+1. Unzip the archive into a normal folder such as `C:\Vox`. Keep `Vox.exe` and the `_internal` folder together.
+2. Run `Vox.exe`. Do **not** launch it from inside the ZIP or from WinRAR’s temporary folder.
+3. Choose the output device and spoken language, then press **Start listening**.
+
+The build is unsigned, so Windows SmartScreen may show a warning: **More info → Run anyway**. Speech models are downloaded once on first use and then run fully offline.
+
+## What makes Vox different
+
+- **It hears the PC, not the room.** WASAPI loopback captures the exact stream going to your speakers or headphones, so a call sounds the same whether you are on speakers, USB headphones, or Bluetooth.
+- **It is genuinely local.** Capture, resampling, voice detection, and inference all run on your machine. No accounts, keys, telemetry, or uploads. The only network request is the one-time model download.
+- **Live text behaves like typing.** Partial results are revealed word by word, each word fading in. When the recogniser revises a word, only that span is patched; the sentence never restarts from the beginning. Finished lines warm from muted grey to full white **in place**, so the next line begins without a jump.
+- **Persian is a first-class language.** Choosing **فارسی** switches to **Shenava Koochik**, a 114M FastConformer CTC model built for Persian. It is right-aligned while typing, uses the bundled Vazirmatn typeface, and normalises Arabic-script variants and Persian punctuation.
+- **Everything is copy-ready.** Select text, copy a paragraph from its hover actions, copy the whole transcript, undo a clear, or export `.txt` / `.srt` — all in plain text.
+- **It stays out of the way.** A frameless dark window, one accent colour, a tray icon, a global hotkey, and an optional two-line always-on-top overlay.
+
+## The experience
 
 ![Search and live transcription](docs/preview-search.png)
 
-- **Model manager** — download, pause/cancel, resume and delete models from inside the app, with real progress, speed, ETA and a free-space check. Persian-recommended models are marked.
-- **Search** — `Ctrl+F` opens an in-line find bar with match count, next/previous and highlighted hits.
-- **Paragraph actions** — hover a committed paragraph for Copy and Edit. Corrections are what you export.
-- **Undo & export** — `Ctrl+Z` restores a cleared transcript; export plain text or `.srt` subtitles from the menu.
-- **Tray + global hotkey** — `Ctrl+Alt+Space` starts/stops from any app; the tray menu mirrors it.
-- **Mini overlay** — an always-on-top two-line window for watching a call while you work elsewhere.
-- **Window memory** — position, size, maximised state, always-on-top and overlay preference persist.
-- **Quiet motion** — window fades in/out, menus and combo popups fade, buttons dip on press, and the transcript scrolls smoothly. Live captions now type **one word at a time** (60 ms cadence, faster only when the ASR backlog grows); each word fades in over 300 ms, and a finished line warms from muted grey to full white **in place** instead of being replaced. When the recogniser revises a word, only that span is patched — the line never restarts from the beginning. **Reduce motion** disables every effect.
-- **Persistent errors** — an inline banner with Retry, Details and Open log instead of a vanishing toast. Full tracebacks go to `%APPDATA%\Vox\vox.log`.
-- **Comfort** — higher-contrast secondary text, visible focus rings, and a Reduce motion switch in the menu.
+- **Model manager** — download, pause, resume, or delete models inside the app, with live progress, speed, ETA, free-space checks, and a Persian-recommended badge.
+- **Live word-by-word typing** — 60 ms cadence, 300 ms word fade, in-place line commits, smooth follow scrolling.
+- **Search** — `Ctrl+F` opens a find bar with match count, next/previous, and highlighted hits.
+- **Paragraph actions** — hover a finished paragraph for **Copy** and **Edit**; corrections become part of the transcript you export.
+- **Undo and export** — `Ctrl+Z` restores a cleared transcript; export plain text or `.srt` subtitles from the `⋯` menu.
+- **Tray and global hotkey** — `Ctrl+Alt+Space` starts/stops from any app; the tray menu mirrors it.
+- **Mini overlay** — an always-on-top two-line window for following a call while you work elsewhere.
+- **Window memory** — position, size, maximised state, always-on-top, and overlay preference persist.
+- **Quiet motion** — window fades, menu fades, button dips, smooth search/banner expansion. **Reduce motion** disables every effect.
+- **Persistent errors** — an inline banner with **Retry**, **Details**, and **Open log**; full tracebacks go to `%APPDATA%\Vox\vox.log`.
+- **Comfort** — higher-contrast secondary text, visible focus rings, and keyboard-only operation.
 
 ![Model manager](docs/preview-models.png)
+
+## Languages and models
+
+The language menu pins the spoken language or leaves it on **Auto**. All Whisper languages are supported; the menu lists the common ones, and any other code can be set in `%APPDATA%\Vox\settings.json` (`"language": "xx"`).
+
+Selecting **فارسی** automatically selects **Shenava Koochik** under the **Shenava — Persian** section of the model menu. Switching to another language returns to the last Whisper model. Shenava is Persian-only; choosing it manually sets the language to فارسی.
+
+| Model | Size | Best for | CPU (typical) |
+|---|---|---|---|
+| `shenava-koochik` | **460 MB** | **Persian**, offline, CPU-only | ~0.25 s per 10 s of audio |
+| `tiny` | 78 MB | quick notes, low-end laptops | much faster than real time |
+| `base` | 148 MB | light English use | faster than real time |
+| `small` | 486 MB | default English, balanced | roughly real time |
+| `medium` | 1.53 GB | high accuracy, strong CPU | slower than real time |
+| `large-v3-turbo` | 1.62 GB | near-large accuracy, fast | close to real time |
+| `large-v3` | 3.09 GB | best accuracy, GPU recommended | not real time |
+
+Persian-specific handling:
+
+- **Explicit `fa` decoding** removes language-flip errors on short or noisy segments.
+- **RTL layout from the first word** — Persian paragraphs are right-aligned with a base RTL direction; Latin paragraphs stay left-aligned in the same transcript.
+- **Vazirmatn typography** with increased leading for the Arabic script.
+- **Orthography normalisation** — Arabic `ي`/`ك` → Persian `ی`/`ک`, Arabic-Indic digits → Persian digits, `, ? ;` → `، ؟ ؛`, and split verbal prefixes are joined (`می` + verb → `میکنیم`).
+- **Persian-aware word counting** (ZWNJ is not a word break).
+
+![Persian transcription, right to left](docs/preview-fa.png)
+
+Whisper `small` is usable for English but weak for Persian. For Farsi, use Shenava (default) or Whisper `large-v3`. Vox warns when Persian is paired with a small Whisper model.
 
 ## Requirements
 
 | | |
 |---|---|
 | OS | Windows 10 / 11 (x64) |
-| Python (build only) | 3.11 or 3.12 |
-| Disk | ~350 MB for the app, plus 75 MB–3 GB per Whisper model |
-| RAM | 2 GB free with `small`; 5 GB+ with `large-v3` |
-| GPU | Optional. NVIDIA + cuDNN works automatically; otherwise CPU `int8` |
+| Portable build | ~400 MB installed, no Python required |
+| Python (source/build only) | 3.11 or 3.12 |
+| Disk for models | 460 MB (Shenava) to 3.1 GB (Large v3), downloaded on demand |
+| RAM | ~2 GB free with `small`; ~4 GB with Shenava; 5 GB+ with `large-v3` |
+| GPU | Optional. NVIDIA + cuDNN is used automatically; otherwise CPU `int8` |
 
-## Run from source
+## Using Vox
+
+1. Pick the output device Vox should listen to (default: the current speakers).
+2. Pick a language — or leave **Auto**. For Persian choose **فارسی**.
+3. Pick a model, or accept the automatic choice.
+4. Press **Start listening** and play something.
+
+The status line moves through **Idle → Preparing model → Listening**. A clock and word count sit above the transcript; the level meter confirms audio is arriving. Pausing closes the current segment and commits the line. Stopping mid-sentence keeps the live line as a final paragraph.
+
+### Keyboard
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Space` | Start / stop listening |
+| `Ctrl+Alt+Space` | Global start / stop (any app) |
+| `Ctrl+F` | Search transcript |
+| `Ctrl+Shift+C` | Copy the whole transcript |
+| `Ctrl+C` | Copy the selection |
+| `Ctrl+Z` | Undo a clear |
+| `Ctrl+K` | Clear the transcript |
+| `Ctrl+=` / `Ctrl+-` | Larger / smaller text |
+| `Esc` | Stop listening |
+
+Right-click the transcript for **Copy**, **Copy all**, **Select all**, and **Clear**. The `⋯` menu holds models, export, always-on-top, mini overlay, reduce motion, and the log.
+
+## Build from source
 
 ```bat
 run_dev.bat
@@ -61,85 +127,25 @@ pip install -r requirements.txt
 python run.py
 ```
 
-## Build the executable
+### Build the portable executable
 
 ```bat
 build_exe.bat
 ```
 
-The script creates a virtual environment, installs dependencies and PyInstaller, then packages everything with `vox.spec`.
+This creates a virtual environment, installs dependencies and PyInstaller, and packages the app with `vox.spec`:
 
 ```
 dist\Vox\Vox.exe
 ```
 
-Ship the **whole `dist\Vox` folder**, not the `.exe` alone — the runtime, Qt plugins and native DLLs live beside it. Total size is roughly 300–400 MB because Qt and CTranslate2 are included.
+Ship the **whole `dist\Vox` folder** — the runtime, Qt plugins, sherpa-onnx, CTranslate2, and native DLLs live in `_internal`. The ZIP is about 167 MB; the extracted app is roughly 400 MB.
 
-### Build on CI (no local Python)
+### Build with GitHub Actions
 
-Push the repository to GitHub and run the **Build Windows executable** workflow (`.github/workflows/build-windows.yml`). It produces a `Vox-windows-x64` artifact containing the same `dist\Vox` folder.
+Run **Actions → Build Windows executable → Run workflow**. The workflow builds on `windows-latest`, packages `Vox-1.0.0-windows-x64.zip`, and publishes it to Releases.
 
-> Models are intentionally **not** bundled. On first use Vox downloads the selected model from Hugging Face into `%APPDATA%\Vox\models`. After that the app is fully offline. If you need a truly offline installer, copy a model folder into `%APPDATA%\Vox\models` on the target machine beforehand.
-
-## Using it
-
-1. Pick the output device Vox should listen to (default: your current speakers).
-2. Pick a model. `Small` is the sweet spot; `Medium`/`Large v3` are more accurate but need real compute.
-3. Pick the spoken language — or leave **Auto**. For Persian choose **فارسی**, then Turbo or Large v3.
-4. Press **Start listening** (or `Ctrl+Space`) and play something.
-
-The status line tells you what is happening: **Idle → Preparing model → Listening**. A running clock and word count sit above the transcript; the level meter shows that audio is actually arriving.
-
-When you stop mid-sentence, the in-progress line is kept as a final paragraph — no words are thrown away.
-
-### Keyboard
-
-| Shortcut | Action |
-|---|---|
-| `Ctrl+Space` | Start / stop listening |
-| `Ctrl+Shift+C` | Copy the whole transcript |
-| `Ctrl+C` | Copy the current selection |
-| `Ctrl+K` | Clear the transcript |
-| `Ctrl+=` / `Ctrl+-` | Larger / smaller transcript text |
-| `Esc` | Stop listening |
-
-Right-click the transcript for **Copy**, **Copy all**, **Select all** and **Clear**.
-
-## Languages, including Persian
-
-The language menu pins the spoken language or leaves it on **Auto**. Selecting **فارسی** also selects **Shenava Koochik** — a 114M FastConformer CTC model trained for Persian — because it is both faster and more accurate than Whisper `small` for Farsi. Whisper models remain available in the model menu under their own section if you prefer multilingual behaviour. All Whisper languages are available; the menu lists the most common ones, and any other language can be set in `%APPDATA%\Vox\settings.json` (`"language": "xx"`).
-
-Persian (فارسی) is a first-class target:
-
-- **Explicit `fa` decoding** instead of relying on detection, which removes language-flip errors on short or noisy segments.
-- **Right-to-left layout** — Persian paragraphs are right-aligned with a base RTL direction, so punctuation and mixed Latin words land in the correct place. Latin paragraphs stay left-aligned in the same transcript.
-- **Persian typography** — the bundled [Vazirmatn](https://github.com/rastikerdar/vazirmatn) typeface renders Persian glyphs correctly, with increased leading for the Arabic script.
-- **Orthography normalisation** — Arabic `ي`/`ك` become Persian `ی`/`ک`, Arabic-Indic digits become Persian digits, and `,` `?` `;` become `،` `؟` `؛` with correct spacing.
-- **Persian-aware word counting** (ZWNJ is not treated as a word break).
-
-![Persian transcription with right-to-left layout](docs/preview-fa.png)
-
-Accuracy is model-bound. Whisper `small` is usable for English but **weak for Persian**; for serious Persian transcription choose **Turbo** or **Large v3**. Vox warns you when Persian is paired with a small model.
-
-| Persian use case | Recommended model |
-|---|---|
-| Any Persian, CPU-only | `Shenava Koochik` (auto-selected) |
-| Best accuracy, accents, technical terms | `large-v3` (Whisper) |
-| Quick notes on a weak laptop | `small` (expect errors) |
-
-## Models and speed
-
-| Model | Size | Typical use | CPU (8 cores) |
-|---|---|---|---|
-| `tiny` | 75 MB | quick notes, low-end laptops | much faster than real time |
-| `base` | 145 MB | light use | faster than real time |
-| `small` | 480 MB | **default**, good for English | roughly real time |
-| `medium` | 1.5 GB | high accuracy, strong CPU | slower than real time |
-| `large-v3-turbo` | 1.6 GB | near-large accuracy at ~3–5× the speed | close to real time |
-| `large-v3` | 3 GB | best accuracy, GPU recommended | not real time |
-| `shenava-koochik` | **460 MB** | **Persian only**, Shenava 114M CTC | ~0.25 s per 10 s of audio |
-
-Accuracy comes from three things working together: the model size, beam search on committed segments (partial lines use a fast greedy pass), and a short `initial_prompt` built from recent text so names and punctuation stay consistent across pauses.
+> Models are intentionally not bundled. Vox downloads them once into `%APPDATA%\Vox\models`; after that it is fully offline. For a sealed deployment, copy the model folder there beforehand.
 
 ## How it works
 
@@ -147,50 +153,46 @@ Accuracy comes from three things working together: the model size, beam search o
 WASAPI loopback ──► 48 kHz stereo ──► mono + 16 kHz (soxr)
       │
       ▼
-energy VAD  ──►  utterance segmentation (0.6 s pause closes a segment)
+energy VAD ──► utterance segmentation (0.6 s pause closes a segment)
       │
-      ├── every ~0.8 s ──► partial decode (greedy, replaces the live line)
+      ├── every ~0.9 s ──► partial decode (greedy) ──► word-by-word UI
       └── on silence   ──► final decode (beam 5, previous text as prompt)
                                   │
                                   ▼
-                          Qt signal bridge ──► transcript panel
+                       Qt signal bridge ──► diff-patched transcript
 ```
 
-- `app/audio.py` — device enumeration and the loopback capture thread.
-- `app/engine.py` — segmenter (VAD + chunking), the Whisper worker and the Shenava CTC backend.
+- `app/audio.py` — device enumeration and the WASAPI loopback capture thread.
+- `app/engine.py` — VAD segmentation, the Whisper worker, and the Shenava CTC backend.
 - `app/models.py` — model storage, resumable downloads, free-space checks.
 - `app/dialogs.py` — model manager and paragraph editor.
-- `app/hotkey.py` — Windows global hotkey (Ctrl+Alt+Space).
-- `app/widgets.py` — framed window parts, level meter, search, banner, overlay, transcript view.
-- `app/window.py` — layout, state machine, shortcuts, session lifecycle.
-- `app/theme.py` — palette and stylesheet.
+- `app/hotkey.py` — Windows global hotkey.
+- `app/widgets.py` — window parts, level meter, search, banner, mini overlay, transcript view with incremental typing.
+- `app/window.py` — layout, state machine, shortcuts, tray, session lifecycle.
+- `app/theme.py` — palette, typography, and stylesheet.
 
-The UI thread never blocks: capture, segmentation and decoding run on their own threads and report back through queued Qt signals.
+Capture, segmentation, and decoding run on their own threads and report back through queued Qt signals; the UI thread never blocks.
 
 ## Troubleshooting
 
-**"No output device found"**
-Windows may not expose a loopback endpoint until an output device has been used at least once. Play a few seconds of audio, then press the refresh (⟳) button.
+**“No output device found”** — Windows may not expose a loopback endpoint until an output device has been used. Play a few seconds of audio, then press refresh (⟳).
 
-**No text appears, but the meter moves**
-Speech is quieter than the VAD threshold or the source is mostly music. Raise the system volume slightly. For very quiet sources, `small` or larger handles soft speech better than `tiny`.
+**“The speech engine could not load”** — the app was launched from inside the ZIP or a temporary folder. Extract the archive to a normal folder and run `Vox.exe` there. If it persists, check Windows Security → Protection history for a quarantined `.pyd` and add an exclusion.
 
-**First start seems frozen**
-That is the model downloading. `Small` is ~480 MB. The status line reads “Downloading model — first run only”; later launches are instant.
+**No text, but the meter moves** — the source is quieter than the VAD threshold or is mostly music. Raise the volume slightly; larger models handle soft speech better.
 
-**GPU is not used**
-Vox tries CUDA first and silently falls back to CPU. CTranslate2 needs a recent NVIDIA driver plus cuDNN 9 DLLs on `PATH`. CPU `int8` is usually enough for `small`.
+**First Start seems slow** — the model manager is downloading. Progress, speed, ETA, and a cancel/resume button are shown. Shenava is 460 MB; Large v3 is 3.1 GB.
 
-**Antivirus flags the build**
-Unsigned PyInstaller executables are sometimes quarantined heuristically. Add an exclusion, or sign the build with your own certificate.
+**GPU is not used** — Vox tries CUDA and silently falls back to CPU. CTranslate2 needs a recent NVIDIA driver and cuDNN 9 DLLs on `PATH`. CPU `int8` is enough for `small` and Shenava.
 
-**Bluetooth headphones**
-Some Bluetooth stacks expose loopback only while audio is actively playing. Start playback first, then press Start.
+**Antivirus flags the build** — unsigned PyInstaller executables are sometimes quarantined heuristically. Add an exclusion or sign the build.
+
+**Bluetooth headphones** — some stacks expose loopback only while audio is playing. Start playback first, then press Start.
 
 ## Privacy
 
-Vox records the audio your machine is already playing, converts it in memory, and transcribes it locally. No audio, text or usage data is transmitted. The only network access is the one-time model download from Hugging Face.
+Vox records only the audio your machine is already playing, converts it in memory, and transcribes it locally. No audio, text, or usage data is transmitted. The single network access is the one-time model download from Hugging Face.
 
 ## License
 
-Application code: MIT. Bundled **Inter** and **Vazirmatn** typefaces: SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`, `assets/fonts/Vazirmatn-LICENSE.txt`). Whisper model weights are downloaded separately under their own licences.
+Application code: MIT. Bundled **Inter** and **Vazirmatn** typefaces: SIL Open Font License 1.1 (`assets/fonts/`). Whisper and Shenava model weights are downloaded separately under their own licences (Shenava Koochik is Apache-2.0).

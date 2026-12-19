@@ -10,8 +10,8 @@ from pathlib import Path
 
 APP_NAME = "Vox"
 APP_TITLE = "Vox — Live transcription"
-VERSION = "1.1.0"
-BUILD = "r7"
+VERSION = "1.0.0"
+BUILD = ""
 
 # Model choices surfaced in the UI. Bigger = more accurate, slower.
 MODELS: list[tuple[str, str]] = [

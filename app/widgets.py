@@ -1170,9 +1170,17 @@ class TranscriptView(QTextEdit):
         self._timestamps = False
         self._committed_len = 0
         self._partial_active = False
+        self._active_final = False
         self._partial_text = ""
         self._partial_from = 0.0
+        # ``_blocks`` holds paragraphs that are fully displayed; the accepted
+        # list is the logical transcript and is updated as soon as a final
+        # arrives so the engine prompt, copy, export and undo never lag behind
+        # the typewriter reveal.
         self._blocks: list[tuple[str, float]] = []
+        self._accepted_blocks: list[tuple[str, float]] = []
+        self._final_queue: deque[tuple[str, float]] = deque()
+        self._pending_partial: tuple[str, float] | None = None
         self._committed_words = 0
         self._partial_words = 0
         self._stick = True
@@ -1187,19 +1195,20 @@ class TranscriptView(QTextEdit):
         self._anim_timer.setInterval(33)
         self._anim_timer.timeout.connect(self._anim_tick)
         self._fade_tokens: list[tuple[int, int, float]] = []
-        self._commit_tween: tuple[int, int, float] | None = None
+        self._commit_tweens: list[tuple[int, int, float]] = []
         self._text_tween: tuple[int, int, QColor, float] | None = None
-        self._commit_range: tuple[int, int] | None = None
         self._text_range: tuple[int, int, QColor] | None = None
 
         self._scroll_anim: QPropertyAnimation | None = None
         self._live_target = ""
         self._live_pending = ""
+        self._live_pending_words = 0
+        self._final_queue_words = 0
+        self._pending_partial_words = 0
         self._live_start_pos = 0
         self._live_styled = False
         self._live_rtl = False
         self._live_block_number = -1
-        self._pending_commit: tuple[str, float] | None = None
         self._partial_color = QColor("#939AA5")
 
         self._reveal_timer = QTimer(self)
@@ -1254,43 +1263,35 @@ class TranscriptView(QTextEdit):
     def set_font_size(self, size: int) -> None:
         if size == self._font_size:
             return
-        blocks = list(self._blocks)
-        partial = self._live_target or self._partial_text
-        partial_from = self._partial_from
-        self._clear_state()
+        blocks = self.blocks()
+        partial = self.partial_state()
         self._font_size = size
         self._apply_typography()
-        super().clear()
-        self._batching = True
-        try:
-            for text, start in blocks:
-                self.add_final(text, start)
-            if partial:
-                self.set_partial(partial, partial_from)
-        finally:
-            self._batching = False
-        self._after_change(full=True)
+        self.restore(blocks, partial)
 
     def set_timestamps(self, enabled: bool) -> None:
         self._timestamps = enabled
 
     def set_animated(self, animated: bool) -> None:
-        was_partial = self._partial_active
-        self._animated = animated
-        if not animated:
-            if self._partial_active:
-                self._flush_pending()
-                if self._pending_commit is not None:
-                    self._finish_pending_commit()
-                elif self._partial_text:
-                    self._paint_solid(
-                        self._live_start_pos,
-                        len(self._partial_text),
-                        self._partial_color,
-                    )
+        self._animated = bool(animated)
+        if not self._animated:
+            had_work = (
+                self._partial_active
+                or bool(self._final_queue)
+                or self._pending_partial is not None
+            )
             self._stop_token_anims(finalize=False)
             self._stop_commit_anim()
             self._stop_text_animation()
+            self._reveal_timer.stop()
+            if self._partial_active:
+                self._fill_active_instant()
+                if self._active_final:
+                    self._finish_active_final(animate=False)
+            self._start_next_typing()
+            self._reveal_timer.stop()
+            if self._stick:
+                self._to_bottom()
             if self._scroll_anim is not None:
                 self._scroll_anim.stop()
             if self._jump_anim is not None:
@@ -1306,12 +1307,16 @@ class TranscriptView(QTextEdit):
                 self._apply_hover_opacity(1.0)
             self._caret_timer.stop()
             self._caret_on = True
-            if was_partial:
+            if had_work:
                 self.viewport().update()
                 self.changed.emit()
-        elif self._partial_active:
-            if not self._caret_timer.isActive():
-                self._caret_timer.start()
+        else:
+            if self._partial_active:
+                if not self._caret_timer.isActive():
+                    self._caret_timer.start()
+                self._arm_reveal()
+            elif self._final_queue or self._pending_partial is not None:
+                self._start_next_typing()
 
     # ----------------------------------------------------------- text helpers
     @staticmethod
@@ -1386,7 +1391,7 @@ class TranscriptView(QTextEdit):
     def _maybe_stop_anim_timer(self) -> None:
         if (
             not self._fade_tokens
-            and self._commit_tween is None
+            and not self._commit_tweens
             and self._text_tween is None
         ):
             self._anim_timer.stop()
@@ -1410,18 +1415,18 @@ class TranscriptView(QTextEdit):
             self._merge_fg(edit, start, length, color)
         self._fade_tokens = active_tokens
 
-        if self._commit_tween is not None:
-            start, length, t0 = self._commit_tween
+        active_commits: list[tuple[int, int, float]] = []
+        for start, length, t0 in self._commit_tweens:
             progress = (now - t0) / _COMMIT_FADE_S
             if progress >= 1.0 or start + length > doc_len:
                 self._merge_fg(edit, start, length, QColor(theme.TEXT))
-                self._commit_tween = None
-                self._commit_range = None
             else:
                 color = _mix(
                     self._partial_color, QColor(theme.TEXT), _ease_out_cubic(progress)
                 )
                 self._merge_fg(edit, start, length, color)
+                active_commits.append((start, length, t0))
+        self._commit_tweens = active_commits
 
         if self._text_tween is not None:
             start, length, base, t0 = self._text_tween
@@ -1447,12 +1452,10 @@ class TranscriptView(QTextEdit):
         self._maybe_stop_anim_timer()
 
     def _stop_commit_anim(self) -> None:
-        if self._commit_range is not None:
-            start, length = self._commit_range
-            self._commit_range = None
-            self._commit_tween = None
-            self._paint_solid(start, length, QColor(theme.TEXT))
-        self._commit_tween = None
+        if self._commit_tweens:
+            for start, length, _t0 in self._commit_tweens:
+                self._paint_solid(start, length, QColor(theme.TEXT))
+            self._commit_tweens.clear()
         self._maybe_stop_anim_timer()
 
     def _stop_text_animation(self) -> None:
@@ -1492,25 +1495,109 @@ class TranscriptView(QTextEdit):
         self._ensure_anim_timer()
 
     # --------------------------------------------------------------- mutation
-    def _start_live(self, start: float) -> None:
-        if self._partial_active:
+    def _arm_reveal(self) -> None:
+        if not self._animated or not self._partial_active or not self._live_pending:
             return
+        self._set_reveal_speed()
+        if not self._reveal_timer.isActive():
+            self._reveal_timer.start()
+
+    def _sync_reveal(self) -> None:
+        if self._partial_active and self._live_pending:
+            self._arm_reveal()
+        elif self._partial_active and not self._active_final:
+            self._reveal_timer.stop()
+
+    def _set_live_pending(self, text: str) -> None:
+        self._live_pending = text
+        self._live_pending_words = _word_total(text)
+
+    def _set_reveal_speed(self) -> None:
+        words = (
+            self._live_pending_words
+            + self._final_queue_words
+            + self._pending_partial_words
+        )
+        if words > 20:
+            self._reveal_timer.setInterval(22)
+        elif words > 10:
+            self._reveal_timer.setInterval(35)
+        else:
+            self._reveal_timer.setInterval(58)
+
+    def _next_chunk(self) -> str:
+        pending = self._live_pending
+        if not pending:
+            return ""
+        match = re.match(r"\s*\S+\s*", pending)
+        return match.group(0) if match is not None else pending
+
+    def _start_next_typing(self) -> None:
+        while not self._partial_active:
+            if self._final_queue:
+                text, start = self._pop_final_queue()
+                self._begin_active(text, start, is_final=True)
+            elif self._pending_partial is not None:
+                text, start = self._pending_partial
+                self._clear_pending_partial()
+                self._begin_active(text, start, is_final=False)
+            else:
+                self._reveal_timer.stop()
+                self._caret_timer.stop()
+                if self._stick:
+                    self._to_bottom()
+                return
+
+            if self._animated:
+                if not self._caret_timer.isActive():
+                    self._caret_timer.start()
+                if self._live_pending:
+                    self._arm_reveal()
+                    return
+            else:
+                self._fill_active_instant()
+
+            if self._active_final:
+                self._finish_active_final(animate=False)
+                continue
+
+            self._paint_solid(
+                self._live_start_pos, len(self._partial_text), self._partial_color
+            )
+            self._reveal_timer.stop()
+            if self._stick:
+                self._to_bottom()
+            return
+
+    def _begin_active(self, text: str, start: float, is_final: bool) -> None:
         cursor = QTextCursor(self.document())
         cursor.movePosition(QTextCursor.MoveOperation.End)
         if self._committed_len:
             cursor.insertText("\n")
         self._partial_active = True
+        self._active_final = is_final
         self._partial_text = ""
-        self._live_target = ""
-        self._live_pending = ""
         self._partial_from = start
+        self._live_target = text
         self._live_start_pos = cursor.position()
         self._partial_words = 0
         self._live_styled = False
         self._caret_on = True
-        if self._animated and not self._caret_timer.isActive():
-            self._caret_timer.start()
+        self._set_live_pending(text)
         self._after_change()
+
+    def _fill_active_instant(self) -> None:
+        if not self._partial_active or not self._live_pending:
+            return
+        pending = self._live_pending
+        cursor = QTextCursor(self.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.insertText(pending, self._partial_fmt)
+        self._partial_text += pending
+        self._partial_words += _word_total(pending)
+        self._set_live_pending("")
+        self._format_live_block()
+        self._caret_on = True
 
     def _remove_live(self) -> None:
         if not self._partial_active:
@@ -1525,14 +1612,16 @@ class TranscriptView(QTextEdit):
         cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
         cursor.removeSelectedText()
         self._partial_active = False
+        self._active_final = False
         self._partial_text = ""
+        self._partial_from = 0.0
         self._live_target = ""
-        self._live_pending = ""
-        self._pending_commit = None
+        self._set_live_pending("")
         self._live_start_pos = 0
         self._partial_words = 0
         self._live_styled = False
         self._after_change()
+        self._start_next_typing()
 
     @staticmethod
     def _common_prefix(left: str, right: str) -> int:
@@ -1550,35 +1639,26 @@ class TranscriptView(QTextEdit):
             count += 1
         return count
 
-    def _queue_pending(self, text: str) -> None:
-        self._live_pending = text
-        if not text:
-            self._reveal_timer.stop()
-            return
-        self._set_reveal_speed()
-        if not self._reveal_timer.isActive():
-            self._reveal_timer.start()
-
-    def _set_reveal_speed(self) -> None:
-        words = len(self._live_pending.split())
-        if words > 20:
-            self._reveal_timer.setInterval(22)
-        elif words > 10:
-            self._reveal_timer.setInterval(35)
-        else:
-            self._reveal_timer.setInterval(58)
-
-    def _next_chunk(self) -> str:
-        pending = self._live_pending
-        if not pending:
-            return ""
-        match = re.match(r"\s*\S+\s*", pending)
-        return match.group(0) if match is not None else pending
+    @staticmethod
+    def _word_prefix_end(text: str, count: int) -> int:
+        """End index of the first ``count`` words, including trailing space."""
+        if count <= 0:
+            return 0
+        matches = list(_WORD_RE.finditer(text))
+        if len(matches) <= count:
+            return len(text)
+        end = matches[count - 1].end()
+        while end < len(text) and text[end].isspace():
+            end += 1
+        return end
 
     def _reveal_tick(self) -> None:
         if not self._partial_active or not self._live_pending:
             self._reveal_timer.stop()
-            if self._partial_active:
+            if self._partial_active and self._active_final:
+                self._finish_active_final()
+                self._start_next_typing()
+            elif self._partial_active:
                 self.changed.emit()
             return
         chunk = self._next_chunk()
@@ -1593,8 +1673,9 @@ class TranscriptView(QTextEdit):
         self._partial_text += chunk
         self._partial_words += _word_total(chunk)
         self._live_pending = self._live_pending[len(chunk) :]
-        if self._live_pending:
-            self._set_reveal_speed()
+        self._live_pending_words = max(
+            0, self._live_pending_words - _word_total(chunk)
+        )
         self._animate_token(start, len(chunk))
         self._format_live_block()
         self._caret_on = True
@@ -1605,24 +1686,28 @@ class TranscriptView(QTextEdit):
         if not self._live_pending:
             self._reveal_timer.stop()
             self.changed.emit()
-            self._finish_pending_commit()
+            if self._active_final:
+                self._finish_active_final()
+                self._start_next_typing()
+        else:
+            self._set_reveal_speed()
 
-    def _finish_pending_commit(self) -> None:
-        if self._pending_commit is None or self._live_pending:
-            return
-        text, start = self._pending_commit
-        self._pending_commit = None
-        self._commit_live(text, start)
-
-    def _reconcile_live(self, new_text: str, allow_shrink: bool) -> None:
+    def _reconcile_target(self, new_text: str, allow_shrink: bool) -> None:
         visible = self._partial_text
-        if not visible:
-            self._queue_pending(new_text)
-            return
         if new_text == visible:
+            self._live_target = new_text
+            self._set_live_pending("")
+            self._sync_reveal()
+            return
+        if not visible:
+            self._live_target = new_text
+            self._set_live_pending(new_text)
+            self._sync_reveal()
             return
         if new_text.startswith(visible):
-            self._queue_pending(new_text[len(visible) :])
+            self._live_target = new_text
+            self._set_live_pending(new_text[len(visible) :])
+            self._sync_reveal()
             return
         if not allow_shrink and visible.startswith(new_text):
             # A transiently shorter partial must not erase words already shown.
@@ -1634,98 +1719,122 @@ class TranscriptView(QTextEdit):
             # stable text and wait for the final result instead of flickering.
             return
 
-        self._reveal_timer.stop()
-        self._stop_token_anims(finalize=False)
+        # Revise only as many words as are already on screen, then queue the
+        # rest one word at a time. A rewritten final therefore never dumps its
+        # unseen tail into the document all at once.
+        visible_words = _word_total(visible)
+        if visible_words <= 0:
+            prefix = ""
+            suffix = new_text
+        else:
+            end = self._word_prefix_end(new_text, visible_words)
+            prefix = new_text[:end]
+            suffix = new_text[end:]
 
-        # Apply only the changed spans, from the end backwards so earlier
-        # positions remain valid. This never retypes the untouched tail.
-        for tag, i1, i2, j1, j2 in reversed(matcher.get_opcodes()):
-            if tag == "equal":
-                continue
-            cursor = QTextCursor(self.document())
-            cursor.setPosition(self._live_start_pos + i1)
-            cursor.setPosition(
-                self._live_start_pos + i2, QTextCursor.MoveMode.KeepAnchor
+        changed = prefix != visible
+        if changed:
+            self._stop_token_anims(finalize=False)
+            patch = difflib.SequenceMatcher(
+                None, visible, prefix, autojunk=False
             )
-            cursor.removeSelectedText()
-            if j1 != j2:
+            # Apply only the changed spans, from the end backwards so earlier
+            # positions remain valid. This never retypes the untouched tail.
+            for tag, i1, i2, j1, j2 in reversed(patch.get_opcodes()):
+                if tag == "equal":
+                    continue
                 cursor = QTextCursor(self.document())
                 cursor.setPosition(self._live_start_pos + i1)
-                cursor.insertText(new_text[j1:j2], self._partial_fmt)
+                cursor.setPosition(
+                    self._live_start_pos + i2, QTextCursor.MoveMode.KeepAnchor
+                )
+                cursor.removeSelectedText()
+                if j1 != j2:
+                    cursor = QTextCursor(self.document())
+                    cursor.setPosition(self._live_start_pos + i1)
+                    cursor.insertText(prefix[j1:j2], self._partial_fmt)
+            self._partial_text = prefix
+            self._partial_words = _word_total(prefix)
+            self._paint_solid(
+                self._live_start_pos, len(prefix), self._partial_color
+            )
+            self._format_live_block()
 
-        self._partial_text = new_text
-        self._partial_words = _word_total(new_text)
-        self._live_pending = ""
-        self._format_live_block()
-        self._paint_solid(
-            self._live_start_pos, len(self._partial_text), self._partial_color
-        )
+        self._live_target = new_text
+        self._set_live_pending(suffix)
+        self._sync_reveal()
         if self._stick:
             self._to_bottom()
-        if not self._batching:
+        if changed and not self._batching:
             self.changed.emit()
 
     def set_partial(self, text: str, start: float = 0.0) -> None:
         text = text.strip()
         if not text:
-            if self._partial_active:
+            if self._partial_active and not self._active_final:
                 self._remove_live()
+            else:
+                self._clear_pending_partial()
             return
-        if not self._partial_active:
-            self._start_live(start)
-        self._partial_from = start
-        self._live_target = text
-        self._reconcile_live(text, allow_shrink=False)
+        if self._partial_active and not self._active_final:
+            self._partial_from = start
+            self._live_target = text
+            self._reconcile_target(text, allow_shrink=False)
+            if self._stick:
+                self._to_bottom()
+            return
+        if self._partial_active:
+            self._set_pending_partial(text, start)
+            return
+        if self._final_queue:
+            self._set_pending_partial(text, start)
+            self._start_next_typing()
+            return
+        self._clear_pending_partial()
+        self._begin_active(text, start, is_final=False)
+        if self._animated:
+            if not self._caret_timer.isActive():
+                self._caret_timer.start()
+            self._arm_reveal()
+        else:
+            self._fill_active_instant()
+            self._paint_solid(
+                self._live_start_pos, len(self._partial_text), self._partial_color
+            )
         if self._stick:
             self._to_bottom()
-        # _start_live / _reconcile_live already notify on visible changes.
 
-    def _flush_pending(self) -> None:
-        if not self._live_pending:
+    def _tween_to_final(self, start: int, length: int, animate: bool = True) -> None:
+        if not self._animated or not animate or length <= 0:
+            if length > 0:
+                self._paint_solid(start, length, QColor(theme.TEXT))
             return
-        pending = self._live_pending
-        cursor = QTextCursor(self.document())
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertText(pending, self._partial_fmt)
-        self._partial_text += pending
-        self._partial_words += _word_total(pending)
-        self._live_pending = ""
-        self._reveal_timer.stop()
-        self._format_live_block()
-
-    def _tween_to_final(self, start: int, length: int) -> None:
-        self._stop_commit_anim()
-        if not self._animated or length <= 0:
-            self._paint_solid(start, length, QColor(theme.TEXT))
-            return
-        self._commit_range = (start, length)
-        self._commit_tween = (start, length, time.monotonic())
+        self._commit_tweens.append((start, length, time.monotonic()))
         self._paint_solid(start, length, self._partial_color)
         self._ensure_anim_timer()
 
-    def _commit_live(self, text: str, start: float) -> None:
+    def _finish_active_final(self, animate: bool = True) -> None:
+        if not (self._partial_active and self._active_final):
+            return
+        text = self._live_target
+        start = self._partial_from
+        if self._partial_text != text:
+            self._reconcile_target(text, allow_shrink=True)
+            if self._live_pending:
+                if animate:
+                    # Keep typing the unseen suffix one word at a time.
+                    return
+                self._fill_active_instant()
+        if self._partial_text != text:
+            # A final must be fully visible before its timestamp and commit
+            # tween are applied; never leave a stale partial behind.
+            self._set_live_pending(text[len(self._partial_text) :])
+            if animate:
+                self._arm_reveal()
+                return
+            self._fill_active_instant()
         self._reveal_timer.stop()
-        self._flush_pending()
         self._stop_token_anims(finalize=False)
         self._caret_timer.stop()
-
-        matcher = difflib.SequenceMatcher(
-            None, self._partial_text, text, autojunk=False
-        )
-        for tag, i1, i2, j1, j2 in reversed(matcher.get_opcodes()):
-            if tag == "equal":
-                continue
-            cursor = QTextCursor(self.document())
-            cursor.setPosition(self._live_start_pos + i1)
-            cursor.setPosition(
-                self._live_start_pos + i2, QTextCursor.MoveMode.KeepAnchor
-            )
-            cursor.removeSelectedText()
-            if j1 != j2:
-                cursor = QTextCursor(self.document())
-                cursor.setPosition(self._live_start_pos + i1)
-                cursor.insertText(text[j1:j2], self._partial_fmt)
-        self._partial_text = text
 
         text_start = self._live_start_pos
         if self._timestamps:
@@ -1736,73 +1845,94 @@ class TranscriptView(QTextEdit):
             text_start += len(stamp)
 
         total = len(text)
-        self._tween_to_final(text_start, total)
+        self._tween_to_final(text_start, total, animate=animate)
         self._committed_len = text_start + total
         self._blocks.append((text, start))
         self._committed_words += _word_total(text)
+
         self._partial_active = False
+        self._active_final = False
         self._partial_text = ""
+        self._partial_from = 0.0
         self._partial_words = 0
         self._live_target = ""
-        self._live_pending = ""
-        self._pending_commit = None
+        self._set_live_pending("")
         self._live_start_pos = 0
+        self._live_styled = False
         self._after_change()
 
-    def _append_committed(self, text: str, start: float) -> None:
-        cursor = QTextCursor(self.document())
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        if self._committed_len:
-            cursor.insertText("\n")
-        if self._timestamps:
-            cursor.insertText(f"{_stamp(start)}   ", self._stamp_fmt)
-        text_start = cursor.position()
-        cursor.insertText(text, self._final_fmt)
-        self._committed_len = cursor.position()
-        self._blocks.append((text, start))
-        self._committed_words += _word_total(text)
-        self._after_change()
-        if not self._batching:
-            self._animate_text(text_start, len(text), theme.TEXT)
+    def _push_final_queue(self, text: str, start: float) -> None:
+        self._final_queue.append((text, start))
+        self._final_queue_words += _word_total(text)
+
+    def _pop_final_queue(self) -> tuple[str, float]:
+        text, start = self._final_queue.popleft()
+        self._final_queue_words = max(
+            0, self._final_queue_words - _word_total(text)
+        )
+        return text, start
+
+    def _set_pending_partial(self, text: str, start: float) -> None:
+        self._pending_partial = (text, start)
+        self._pending_partial_words = _word_total(text)
+
+    def _clear_pending_partial(self) -> None:
+        self._pending_partial = None
+        self._pending_partial_words = 0
 
     def add_final(self, text: str, start: float = 0.0) -> None:
         text = text.strip()
         if not text:
             return
-        if not self._partial_active:
-            self._append_committed(text, start)
+        self._accepted_blocks.append((text, start))
+        if self._partial_active and not self._active_final:
+            # The final belongs to the utterance currently on screen. Keep the
+            # visible words, revise them in place if needed, and type out any
+            # unseen suffix word by word instead of flushing it.
+            self._active_final = True
+            self._partial_from = start
+            self._live_target = text
+            self._reconcile_target(text, allow_shrink=True)
+            if not self._live_pending and self._partial_text == text:
+                self._finish_active_final()
+                self._start_next_typing()
             return
-        visible = self._partial_text
-        if text == visible and not self._live_pending:
-            self._commit_live(text, start)
-            return
-        common = self._common_prefix(visible, text)
-        if visible and common < min(3, len(visible), len(text)) and not visible.startswith(text):
-            self._pending_commit = None
-            self._commit_live(text, start)
-            return
-        self._pending_commit = (text, start)
-        self._live_target = text
-        self._reconcile_live(text, allow_shrink=True)
-        if self._partial_text == text and not self._live_pending:
-            self._finish_pending_commit()
+        # The final belongs to a segment waiting behind the current typewriter
+        # (or nothing is on screen yet): queue it in order.
+        self._clear_pending_partial()
+        self._push_final_queue(text, start)
+        self._start_next_typing()
 
     def promote_partial(self) -> None:
         """Commit a live block when a session ends mid-utterance."""
-        if not self._partial_active:
+        if self._partial_active and not self._active_final:
+            text = (self._live_target or self._partial_text).strip()
+            start = self._partial_from
+            if text:
+                self._accepted_blocks.append((text, start))
+                self._active_final = True
+                self._live_target = text
+                self._reconcile_target(text, allow_shrink=True)
+                if not self._live_pending and self._partial_text == text:
+                    self._finish_active_final()
+                    self._start_next_typing()
+            else:
+                self._remove_live()
             return
-        text = self._live_target or self._partial_text
-        if not text:
-            self._remove_live()
-            return
-        self._pending_commit = None
-        self._commit_live(text, self._partial_from)
+        if self._pending_partial is not None:
+            text, start = self._pending_partial
+            self._clear_pending_partial()
+            text = text.strip()
+            if text:
+                self._accepted_blocks.append((text, start))
+                self._push_final_queue(text, start)
+                self._start_next_typing()
 
     def set_final_text(self, text: str) -> None:
         """Replace the whole document (used after a restyle)."""
         self.clear_transcript()
         if text.strip():
-            self.add_final(text)
+            self.restore([(text.strip(), 0.0)], None)
 
     def _clear_state(self) -> None:
         self._reveal_timer.stop()
@@ -1812,16 +1942,20 @@ class TranscriptView(QTextEdit):
         self._stop_text_animation()
         self._committed_len = 0
         self._partial_active = False
+        self._active_final = False
         self._partial_text = ""
         self._partial_from = 0.0
         self._live_target = ""
-        self._live_pending = ""
-        self._pending_commit = None
+        self._set_live_pending("")
+        self._clear_pending_partial()
+        self._final_queue.clear()
+        self._final_queue_words = 0
         self._live_start_pos = 0
         self._live_styled = False
         self._live_rtl = False
         self._live_block_number = -1
         self._blocks = []
+        self._accepted_blocks = []
         self._committed_words = 0
         self._partial_words = 0
         self._caret_on = True
@@ -1986,13 +2120,14 @@ class TranscriptView(QTextEdit):
         return not self._blocks and not self._partial_text
 
     def committed_text(self) -> str:
-        return " ".join(text for text, _ in self._blocks).strip()
+        return " ".join(text for text, _ in self._accepted_blocks).strip()
 
     def last_final_text(self) -> str:
-        return self._blocks[-1][0] if self._blocks else ""
+        return self._accepted_blocks[-1][0] if self._accepted_blocks else ""
 
-    def pending_final_text(self) -> str | None:
-        return self._pending_commit[0] if self._pending_commit else None
+    def full_text(self) -> str:
+        """Logical transcript (all finals), even while typing is catching up."""
+        return "\n".join(text for text, _ in self._accepted_blocks).strip()
 
     def plain_text(self) -> str:
         return self.document().toPlainText().strip()
@@ -2003,7 +2138,7 @@ class TranscriptView(QTextEdit):
         return self._committed_words + self._partial_words
 
     def copy_all(self) -> str:
-        text = self.plain_text()
+        text = self.full_text()
         if text:
             QApplication.clipboard().setText(text)
             self.copied.emit(text)
@@ -2019,12 +2154,41 @@ class TranscriptView(QTextEdit):
 
     # ------------------------------------------------------------- interaction
     def blocks(self) -> list[tuple[str, float]]:
-        return list(self._blocks)
+        return list(self._accepted_blocks)
 
     def partial_state(self) -> tuple[str, float] | None:
-        if self._partial_active and self._partial_text:
+        if self._partial_active and not self._active_final and self._partial_text:
             return self._partial_text, self._partial_from
         return None
+
+    def _render_block_instant(self, text: str, start: float) -> None:
+        cursor = QTextCursor(self.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if self._committed_len:
+            cursor.insertText("\n")
+        if self._timestamps:
+            cursor.insertText(f"{_stamp(start)}   ", self._stamp_fmt)
+        cursor.insertText(text, self._final_fmt)
+        self._committed_len = cursor.position()
+        self._blocks.append((text, start))
+        self._committed_words += _word_total(text)
+
+    def _render_partial_instant(self, text: str, start: float) -> None:
+        cursor = QTextCursor(self.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if self._committed_len:
+            cursor.insertText("\n")
+        self._partial_active = True
+        self._active_final = False
+        self._partial_text = text
+        self._partial_from = start
+        self._live_target = text
+        self._live_start_pos = cursor.position()
+        self._partial_words = _word_total(text)
+        self._live_styled = False
+        self._caret_on = True
+        self._set_live_pending("")
+        cursor.insertText(text, self._partial_fmt)
 
     def restore(self, blocks: list[tuple[str, float]], partial: tuple[str, float] | None = None) -> None:
         self._clear_state()
@@ -2032,18 +2196,24 @@ class TranscriptView(QTextEdit):
         self._batching = True
         try:
             for text, start in blocks:
-                self.add_final(text, start)
+                text = text.strip()
+                if text:
+                    self._accepted_blocks.append((text, start))
+                    self._render_block_instant(text, start)
             if partial:
-                self.set_partial(*partial)
+                text, start = partial
+                text = text.strip()
+                if text:
+                    self._render_partial_instant(text, start)
         finally:
             self._batching = False
         self._after_change(full=True)
 
     def update_block(self, index: int, text: str) -> None:
-        if 0 <= index < len(self._blocks):
-            _, start = self._blocks[index]
-            self._blocks[index] = (text.strip(), start)
-            self.restore(self._blocks, self.partial_state())
+        if 0 <= index < len(self._accepted_blocks):
+            _, start = self._accepted_blocks[index]
+            self._accepted_blocks[index] = (text.strip(), start)
+            self.restore(self._accepted_blocks, self.partial_state())
 
     # ------------------------------------------------------- hover paragraph UI
     def _apply_hover_opacity(self, value) -> None:
@@ -2130,13 +2300,13 @@ class TranscriptView(QTextEdit):
         act_copy.setEnabled(has_selection)
         act_copy.triggered.connect(self.copy_selection)
         act_all = menu.addAction("Copy all")
-        act_all.setEnabled(bool(self.plain_text()))
+        act_all.setEnabled(bool(self.full_text()))
         act_all.triggered.connect(self.copy_all)
         menu.addSeparator()
         act_sel = menu.addAction("Select all")
         act_sel.triggered.connect(self.selectAll)
         act_clear = menu.addAction("Clear")
-        act_clear.setEnabled(bool(self.plain_text()))
+        act_clear.setEnabled(bool(self.full_text()))
         act_clear.triggered.connect(self.clear_transcript)
         menu.exec(self.mapToGlobal(pos))
 

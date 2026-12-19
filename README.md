@@ -25,7 +25,7 @@ The build is unsigned, so Windows SmartScreen may show a warning: **More info �
 
 - **It hears the PC, not the room.** WASAPI loopback captures the exact stream going to your speakers or headphones, so a call sounds the same whether you are on speakers, USB headphones, or Bluetooth.
 - **It is genuinely local.** Capture, resampling, voice detection, and inference all run on your machine. No accounts, keys, telemetry, or uploads. The only network request is the one-time model download.
-- **Live text behaves like typing.** Partial results are revealed word by word, each word fading in. When the recogniser revises a word, only that span is patched; the sentence never restarts from the beginning. Finished lines warm from muted grey to full white **in place**, so the next line begins without a jump.
+- **Live text behaves like typing.** Partial results, finished lines, and backlogged segments are all revealed word by word, each word fading in — even when the app falls behind live audio. When the recogniser revises a word, only that span is patched; the sentence never restarts from the beginning. Finished lines warm from muted grey to full white **in place**, so the next line begins without a jump.
 - **Persian is a first-class language.** Choosing **فارسی** switches to **Shenava Koochik**, a 114M FastConformer CTC model built for Persian. It is right-aligned while typing, uses the bundled Vazirmatn typeface, and normalises Arabic-script variants and Persian punctuation.
 - **Everything is copy-ready.** Select text, copy a paragraph from its hover actions, copy the whole transcript, undo a clear, or export `.txt` / `.srt` — all in plain text.
 - **It stays out of the way.** A frameless dark window, one accent colour, a tray icon, a global hotkey, and an optional two-line always-on-top overlay.
@@ -35,7 +35,7 @@ The build is unsigned, so Windows SmartScreen may show a warning: **More info �
 ![Search and live transcription](docs/preview-search.png)
 
 - **Model manager** — download, pause, resume, or delete models inside the app, with live progress, speed, ETA, free-space checks, and a Persian-recommended badge.
-- **Live word-by-word typing** — ~60 ms cadence, 300 ms word fade, in-place line commits, smooth follow scrolling.
+- **Always-on word-by-word typing** — ~60 ms cadence while live, speeding up to ~22 ms per word when catching up on a backlog, 300 ms word fade, in-place line commits, smooth follow scrolling. Finished text is available to copy/export immediately, while the view types it in.<br>**Reduce motion** disables the typewriter reveal and shows everything instantly.
 - **Search** — `Ctrl+F` opens a find bar with match count, next/previous, and highlighted hits.
 - **Paragraph actions** — hover a finished paragraph for **Copy** and **Edit**; corrections become part of the transcript you export.
 - **Undo and export** — `Ctrl+Z` restores a cleared transcript; export plain text or `.srt` subtitles from the `⋯` menu.

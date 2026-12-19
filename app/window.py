@@ -783,11 +783,7 @@ class MainWindow(QWidget):
         self._undo_snapshot = None
         self.view.add_final(text, start)
         if self._segmenter is not None:
-            prompt = self.view.committed_text()
-            pending = self.view.pending_final_text()
-            if pending:
-                prompt = f"{prompt} {pending}".strip()
-            self._segmenter.set_prompt(prompt)
+            self._segmenter.set_prompt(self.view.committed_text())
 
     def _on_status(self, state: str, message: str) -> None:
         if state == "loading":
@@ -1218,7 +1214,7 @@ class MainWindow(QWidget):
 
     # ------------------------------------------------------------------ export
     def _export(self, kind: str) -> None:
-        text = self.view.plain_text()
+        text = self.view.full_text()
         if not text:
             self._toast.show_message("Nothing to export")
             return

@@ -6,10 +6,12 @@ import re
 from collections import deque
 
 from PySide6.QtCore import (
+    QAbstractAnimation,
     QEasingCurve,
     QPoint,
     QPropertyAnimation,
     QRectF,
+    QVariantAnimation,
     Qt,
     QTimer,
     Signal,
@@ -189,6 +191,64 @@ class LevelMeter(QWidget):
         p.end()
 
 
+# ------------------------------------------------------------------ fade menu
+class FadeMenu(QMenu):
+    """Menu that fades in instead of popping."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._animated = True
+        self._anim: QPropertyAnimation | None = None
+
+    def set_animated(self, animated: bool) -> None:
+        self._animated = animated
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        if self._animated:
+            self.setWindowOpacity(0.0)
+        super().showEvent(event)
+        if not self._animated:
+            self.setWindowOpacity(1.0)
+            return
+        animation = QPropertyAnimation(self, b"windowOpacity", self)
+        animation.setDuration(130)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        self._anim = animation
+        animation.start()
+
+
+class FadeListView(QListView):
+    """Popup list used by combo boxes, faded in at the window level."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._animated = True
+
+    def set_animated(self, animated: bool) -> None:
+        self._animated = animated
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._animated:
+            QTimer.singleShot(0, self._fade)
+
+    def _fade(self) -> None:
+        window = self.window()
+        parent = self.parentWidget()
+        if window is None or (parent is not None and window is parent.window()):
+            return
+        window.setWindowOpacity(0.0)
+        animation = QPropertyAnimation(window, b"windowOpacity", self)
+        animation.setDuration(120)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        self._anim = animation
+        animation.start()
+
+
 # ---------------------------------------------------------------------- select
 class Select(QComboBox):
     """Flat combo box with a hand-drawn chevron."""
@@ -196,9 +256,13 @@ class Select(QComboBox):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setView(QListView(self))
+        self._view = FadeListView(self)
+        self.setView(self._view)
         self.setMaxVisibleItems(9)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def set_animated(self, animated: bool) -> None:
+        self._view.set_animated(animated)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
@@ -231,7 +295,7 @@ class ModelPicker(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(34)
         self._index = 0
-        self._menu = QMenu(self)
+        self._menu = FadeMenu(self)
         self._actions: dict[str, object] = {}
         self.clicked.connect(self._show_menu)
         self._build_menu()
@@ -254,6 +318,9 @@ class ModelPicker(QPushButton):
 
     def _show_menu(self) -> None:
         self._menu.popup(self.mapToGlobal(QPoint(0, self.height() + 6)))
+
+    def set_animated(self, animated: bool) -> None:
+        self._menu.set_animated(animated)
 
     def _sync(self) -> None:
         text = self.currentText()
@@ -421,6 +488,10 @@ class TranscriptView(QTextEdit):
         self._blocks: list[tuple[str, float]] = []
         self._stick = True
         self._auto_scrolling = False
+        self._animated = True
+        self._text_anim: QVariantAnimation | None = None
+        self._text_range: tuple[int, int, QColor] | None = None
+        self._scroll_anim: QPropertyAnimation | None = None
         self._caret_on = True
         self._caret_timer = QTimer(self)
         self._caret_timer.setInterval(560)
@@ -461,6 +532,7 @@ class TranscriptView(QTextEdit):
         self._font_size = size
         self._apply_typography()
         # Re-render existing content with the new type scale.
+        self._stop_text_animation()
         blocks = list(self._blocks)
         partial, partial_from = self._partial_text, self._partial_from
         self._committed_len = 0
@@ -475,14 +547,63 @@ class TranscriptView(QTextEdit):
     def set_timestamps(self, enabled: bool) -> None:
         self._timestamps = enabled
 
+    def set_animated(self, animated: bool) -> None:
+        self._animated = animated
+        if not animated:
+            self._stop_text_animation()
+            if self._scroll_anim is not None:
+                self._scroll_anim.stop()
+
     # --------------------------------------------------------------- mutation
     def _partial_start(self) -> int:
         last = max(0, self.document().characterCount() - 1)
         return min(max(0, self._committed_len), last)
 
+    def _paint_text_range(
+        self, start: int, length: int, base: QColor, value: float
+    ) -> None:
+        if start < 0 or start + length > self.document().characterCount():
+            return
+        tinted = QColor(base)
+        tinted.setAlphaF(0.35 + 0.65 * float(value))
+        cursor = QTextCursor(self.document())
+        cursor.setPosition(start)
+        cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+        fmt = QTextCharFormat()
+        fmt.setForeground(tinted)
+        cursor.mergeCharFormat(fmt)
+
+    def _stop_text_animation(self) -> None:
+        if self._text_anim is not None:
+            self._text_anim.stop()
+            self._text_anim = None
+        if self._text_range is not None:
+            start, length, base = self._text_range
+            self._paint_text_range(start, length, base, 1.0)
+            self._text_range = None
+
+    def _animate_text(self, start: int, length: int, color: str) -> None:
+        if not self._animated or length <= 0:
+            return
+        self._stop_text_animation()
+        base = QColor(color)
+        self._text_range = (start, length, base)
+        animation = QVariantAnimation(self)
+        animation.setDuration(170)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        animation.valueChanged.connect(
+            lambda value: self._paint_text_range(start, length, base, value)
+        )
+        animation.finished.connect(lambda: self._paint_text_range(start, length, base, 1.0))
+        self._text_anim = animation
+        animation.start()
+
     def _strip_partial(self) -> None:
         if not self._partial_active:
             return
+        self._stop_text_animation()
         cursor = QTextCursor(self.document())
         cursor.setPosition(self._partial_start())
         cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
@@ -501,10 +622,12 @@ class TranscriptView(QTextEdit):
             cursor.insertText("\n")
         if self._timestamps:
             cursor.insertText(f"{_stamp(start)}   ", self._stamp_fmt)
+        text_start = cursor.position()
         cursor.insertText(text, self._final_fmt)
         self._committed_len = cursor.position()
         self._blocks.append((text, start))
         self._after_change()
+        self._animate_text(text_start, len(text), theme.TEXT)
 
     def set_partial(self, text: str, start: float = 0.0) -> None:
         text = text.strip()
@@ -521,8 +644,10 @@ class TranscriptView(QTextEdit):
         self._partial_active = True
         self._partial_text = text
         self._partial_from = start
+        text_start = cursor.position()
         cursor.insertText(text, self._partial_fmt)
         self._after_change()
+        self._animate_text(text_start, len(text), "#7D838C")
 
     def promote_partial(self) -> None:
         """Commit a live block when a session ends mid-utterance."""
@@ -543,6 +668,7 @@ class TranscriptView(QTextEdit):
             self.add_final(text)
 
     def clear_transcript(self) -> None:
+        self._stop_text_animation()
         self._committed_len = 0
         self._partial_active = False
         self._partial_text = ""
@@ -604,12 +730,29 @@ class TranscriptView(QTextEdit):
 
     def _to_bottom(self) -> None:
         bar = self.verticalScrollBar()
-        self._auto_scrolling = True
-        bar.setValue(bar.maximum())
-        self._auto_scrolling = False
+        target = bar.maximum()
+        if not self._animated or abs(target - bar.value()) < 4:
+            self._auto_scrolling = True
+            bar.setValue(target)
+            self._auto_scrolling = False
+            return
+        if self._scroll_anim is not None:
+            self._scroll_anim.stop()
+        animation = QPropertyAnimation(bar, b"value", self)
+        animation.setDuration(190)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setStartValue(bar.value())
+        animation.setEndValue(target)
+        self._scroll_anim = animation
+        animation.start()
 
     def _on_scroll(self, value: int) -> None:
         if self._auto_scrolling:
+            return
+        if (
+            self._scroll_anim is not None
+            and self._scroll_anim.state() == QAbstractAnimation.State.Running
+        ):
             return
         self._stick = value >= self.verticalScrollBar().maximum() - 6
 
@@ -657,6 +800,7 @@ class TranscriptView(QTextEdit):
         return None
 
     def restore(self, blocks: list[tuple[str, float]], partial: tuple[str, float] | None = None) -> None:
+        self._stop_text_animation()
         self._committed_len = 0
         self._partial_active = False
         self._partial_text = ""
@@ -717,9 +861,8 @@ class TranscriptView(QTextEdit):
 
     # ------------------------------------------------------------------- menu
     def _menu(self, pos) -> None:
-        from PySide6.QtWidgets import QMenu
-
-        menu = QMenu(self)
+        menu = FadeMenu(self)
+        menu.set_animated(self._animated)
         has_selection = bool(self.textCursor().selectedText())
         act_copy = menu.addAction("Copy")
         act_copy.setEnabled(has_selection)
@@ -810,6 +953,8 @@ class Banner(QFrame):
         self.setObjectName("banner")
         self.setMaximumHeight(0)
         self._expanded = False
+        self._animated = True
+        self._anim: QPropertyAnimation | None = None
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(14, 6, 8, 6)
@@ -843,9 +988,27 @@ class Banner(QFrame):
         layout.addWidget(self._close)
         self.hide()
 
+    def set_animated(self, animated: bool) -> None:
+        self._animated = animated
+
     def _animate(self, height: int) -> None:
-        self.setMaximumHeight(height)
-        self.show()
+        if not self._animated:
+            self.setMaximumHeight(height)
+            self.setVisible(height > 0)
+            return
+        if self._anim is not None:
+            self._anim.stop()
+        if height > 0:
+            self.show()
+        animation = QPropertyAnimation(self, b"maximumHeight", self)
+        animation.setDuration(170)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setStartValue(max(0, self.maximumHeight()))
+        animation.setEndValue(height)
+        if height == 0:
+            animation.finished.connect(self.hide)
+        self._anim = animation
+        animation.start()
 
     def show_error(self, message: str) -> None:
         self._progress.hide()
@@ -863,8 +1026,7 @@ class Banner(QFrame):
         self._animate(60)
 
     def hide_banner(self) -> None:
-        self.setMaximumHeight(0)
-        self.hide()
+        self._animate(0)
         self.dismissed.emit()
 
 

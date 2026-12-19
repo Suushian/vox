@@ -75,7 +75,7 @@ QComboBox:hover { border-color: @BORDER_2@; color: @TEXT@; }
 QComboBox:focus { border-color: @BORDER_2@; }
 QComboBox:on { border-color: @BORDER_2@; color: @TEXT@; }
 QComboBox::drop-down { border: none; width: 22px; }
-QComboBox:disabled { color: #4C525A; border-color: #191C21; background: #121418; }
+QComboBox:disabled { color: #7A8089; border-color: #1D2026; background: #121418; }
 
 QPushButton#modelPicker {
     background: @SURFACE_2@;
@@ -88,7 +88,7 @@ QPushButton#modelPicker {
 }
 QPushButton#modelPicker:hover { border-color: @BORDER_2@; color: @TEXT@; }
 QPushButton#modelPicker:focus { border-color: @ACCENT_LO@; }
-QPushButton#modelPicker:disabled { color: #4C525A; border-color: #191C21; background: #121418; }
+QPushButton#modelPicker:disabled { color: #7A8089; border-color: #1D2026; background: #121418; }
 QComboBox::down-arrow { image: none; width: 0px; height: 0px; }
 QComboBox QAbstractItemView {
     background: @SURFACE_2@;

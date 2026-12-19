@@ -174,7 +174,7 @@ class Engine(threading.Thread):
                     device=device,
                     compute_type=compute,
                     download_root=str(models_dir()),
-                    cpu_threads=max(2, min(8, os.cpu_count() or 4)),
+                    cpu_threads=max(2, min(8, (os.cpu_count() or 4) // 2)),
                     num_workers=1,
                 )
                 self.device = device
@@ -202,35 +202,11 @@ class Engine(threading.Thread):
             decoding_method="greedy_search",
         )
 
-    def _warm_up(self) -> None:
-        """Run a short silent decode so the first live word is not delayed."""
-        try:
-            audio = np.zeros(SR // 2, dtype=np.float32)
-            if self.backend == "shenava":
-                stream = self._model.create_stream()
-                stream.accept_waveform(SR, audio)
-                self._model.decode_stream(stream)
-            else:
-                language = "en" if self._language in (None, "", "auto") else self._language
-                segments, _ = self._model.transcribe(
-                    audio,
-                    language=language,
-                    beam_size=1,
-                    temperature=0.0,
-                    without_timestamps=True,
-                    vad_filter=False,
-                )
-                for _ in segments:
-                    pass
-        except Exception:
-            pass
-
     # ------------------------------------------------------------------- loop
     def run(self) -> None:
         try:
             self._on_status("loading", "Preparing model")
             self._model = self._load()
-            self._warm_up()
         except Exception as exc:
             self._on_status("error", _short_error(exc))
             return
@@ -334,8 +310,8 @@ class Engine(threading.Thread):
         if (
             self._language in (None, "", "auto")
             and self._detected_language is None
-            and getattr(info, "duration", 0.0) >= 1.5
-            and getattr(info, "language_probability", 0.0) > 0.65
+            and final
+            and getattr(info, "language_probability", 0.0) > 0.6
         ):
             self._detected_language = info.language
 
@@ -446,7 +422,7 @@ class Segmenter:
             self._buf = list(self._preroll)
             self._voice_end = 0
             self._seg_start = self._pos - len(self._buf) * FRAME / SR
-            self._next_partial = 0.8
+            self._next_partial = 1.0
             self._preroll.clear()
 
         if voiced:
@@ -471,7 +447,7 @@ class Segmenter:
             and self._voiced >= self._next_partial
             and self._silence < 0.3
         ):
-            self._next_partial = self._voiced + 0.75
+            self._next_partial = self._voiced + 0.9
             self._engine.submit_partial(
                 self._seg_id,
                 np.concatenate(self._buf),

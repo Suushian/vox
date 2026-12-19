@@ -645,20 +645,12 @@ class MainWindow(QWidget):
                 backend=backend,
             )
             shenava = backend == "shenava"
-            if shenava:
-                max_segment = 18.0
-            elif model in ("tiny", "base", "small"):
-                max_segment = 10.0
-            elif model in ("medium", "large-v3-turbo"):
-                max_segment = 14.0
-            else:
-                max_segment = 12.0
             self._segmenter = engine.Segmenter(
                 self._engine,
                 silence_s=0.9 if shenava else self.settings.silence_ms / 1000.0,
-                max_s=max_segment,
-                preroll_s=0.5 if shenava else 0.4,
-                tail_s=0.35 if shenava else 0.3,
+                max_s=self.settings.max_segment_s,
+                preroll_s=0.5 if shenava else 0.3,
+                tail_s=0.35 if shenava else 0.2,
             )
             self._engine.start()
 

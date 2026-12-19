@@ -7,6 +7,7 @@ from collections import deque
 
 from PySide6.QtCore import (
     QEasingCurve,
+    QPoint,
     QPropertyAnimation,
     QRectF,
     Qt,
@@ -34,13 +35,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListView,
+    QMenu,
     QProgressBar,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from app import theme
+from app import config, theme
 
 UI_FAMILIES = [
     "Inter Variable", "Inter", "Vazirmatn",
@@ -215,6 +217,71 @@ class Select(QComboBox):
         path.lineTo(x + 3.4, y)
         p.drawPath(path)
         p.end()
+
+
+# ----------------------------------------------------------------- model picker
+class ModelPicker(QPushButton):
+    """A compact button whose menu is grouped into Shenava / Whisper sections."""
+
+    currentIndexChanged = Signal(int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("modelPicker")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(34)
+        self._index = 0
+        self._menu = QMenu(self)
+        self._actions: dict[str, object] = {}
+        self.clicked.connect(self._show_menu)
+        self._build_menu()
+        self._sync()
+
+    def _build_menu(self) -> None:
+        self._menu.clear()
+        self._actions = {}
+        for group_key, group_label in config.MODEL_GROUPS:
+            self._menu.addSection(group_label)
+            for index, (key, label) in enumerate(config.MODELS):
+                if config.MODEL_GROUP.get(key, "whisper") != group_key:
+                    continue
+                action = self._menu.addAction(label)
+                action.setCheckable(True)
+                action.triggered.connect(
+                    lambda _checked=False, idx=index: self.setCurrentIndex(idx)
+                )
+                self._actions[key] = action
+
+    def _show_menu(self) -> None:
+        self._menu.popup(self.mapToGlobal(QPoint(0, self.height() + 6)))
+
+    def _sync(self) -> None:
+        text = self.currentText()
+        short = text if len(text) <= 13 else text.split()[0]
+        self.setText(f"{short}  ▾")
+        for key, action in self._actions.items():
+            action.setChecked(key == self.currentData())
+
+    def setCurrentIndex(self, index: int) -> None:
+        if index < 0 or index >= len(config.MODELS):
+            return
+        changed = index != self._index
+        self._index = index
+        self._sync()
+        if changed:
+            self.currentIndexChanged.emit(index)
+
+    def currentData(self) -> str:
+        return config.MODELS[self._index][0]
+
+    def currentText(self) -> str:
+        return config.MODELS[self._index][1]
+
+    def findData(self, key: str) -> int:
+        for index, (name, _) in enumerate(config.MODELS):
+            if name == key:
+                return index
+        return -1
 
 
 # ----------------------------------------------------------------------- toast

@@ -17,7 +17,7 @@ binaries = []
 hiddenimports = [
     "app", "app.main", "app.window", "app.widgets", "app.engine", "app.audio",
     "app.log", "app.models", "app.dialogs", "app.hotkey",
-    "soundcard", "faster_whisper", "ctranslate2", "tokenizers",
+    "soundcard", "faster_whisper", "ctranslate2", "tokenizers", "sherpa_onnx",
     "huggingface_hub", "soxr", "av", "onnxruntime", "requests",
 ]
 
@@ -29,6 +29,7 @@ for package in (
     "huggingface_hub",
     "soundcard",
     "soxr",
+    "sherpa_onnx",
     "av",
     "onnxruntime",
 ):

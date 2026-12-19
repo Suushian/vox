@@ -11,10 +11,11 @@ from pathlib import Path
 APP_NAME = "Vox"
 APP_TITLE = "Vox — Live transcription"
 VERSION = "1.1.0"
-BUILD = "r3"
+BUILD = "r4"
 
 # Model choices surfaced in the UI. Bigger = more accurate, slower.
 MODELS: list[tuple[str, str]] = [
+    ("shenava-koochik", "Shenava Koochik"),
     ("tiny", "Tiny"),
     ("base", "Base"),
     ("small", "Small"),
@@ -23,6 +24,15 @@ MODELS: list[tuple[str, str]] = [
     ("large-v3", "Large v3"),
 ]
 DEFAULT_MODEL = "small"
+
+# Groups shown as sections in the model menu.
+MODEL_GROUPS: list[tuple[str, str]] = [
+    ("shenava", "Shenava — Persian"),
+    ("whisper", "Whisper — multilingual"),
+]
+MODEL_GROUP = {
+    "shenava-koochik": "shenava",
+}
 
 # Spoken language. "auto" leaves detection to Whisper.
 LANGUAGES: list[tuple[str, str, str]] = [

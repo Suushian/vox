@@ -108,6 +108,11 @@ class MainWindow(QWidget):
         self._tray: QSystemTrayIcon | None = None
         self._hotkey = None
         self._ui_running = False
+        self._last_whisper_model = (
+            self.settings.model
+            if self.settings.model != "shenava-koochik"
+            else config.DEFAULT_MODEL
+        )
 
         self._bridge = Bridge(self)
         self._bridge.partial.connect(self._on_partial)
@@ -288,20 +293,17 @@ class MainWindow(QWidget):
         self._refresh_btn.clicked.connect(self.refresh_devices)
 
         self._device_select = widgets.Select()
-        self._device_select.setFixedWidth(230)
+        self._device_select.setFixedWidth(210)
         self._device_select.setFixedHeight(34)
         self._device_select.setToolTip("System output to listen to")
         self._device_select.currentIndexChanged.connect(self._on_device_changed)
 
-        self._model_select = widgets.Select()
-        self._model_select.setFixedWidth(106)
-        self._model_select.setFixedHeight(34)
+        self._model_select = widgets.ModelPicker()
+        self._model_select.setFixedWidth(124)
         self._model_select.setToolTip(
-            "Speech model. Tiny/Base are fastest, Small is balanced, "
-            "Medium/Turbo/Large v3 are the most accurate."
+            "Speech model. Shenava is Persian-only and selected automatically "
+            "when you choose فارسی. Whisper handles all other languages."
         )
-        for key, label in config.MODELS:
-            self._model_select.addItem(label, key)
         self._model_select.currentIndexChanged.connect(self._on_model_changed)
 
         self._language_select = widgets.Select()
@@ -309,7 +311,7 @@ class MainWindow(QWidget):
         self._language_select.setFixedHeight(34)
         self._language_select.setToolTip(
             "Spoken language. Auto detects it from the audio.\n"
-            "For Persian, choose Turbo or Large v3 in the model menu."
+            "Choosing فارسی switches to the Shenava Persian model."
         )
         for code, label, hint in config.LANGUAGES:
             self._language_select.addItem(label, code)
@@ -516,9 +518,26 @@ class MainWindow(QWidget):
 
     def _on_model_changed(self, _index: int) -> None:
         model = self._model_select.currentData()
-        if model and model != self.settings.model:
+        if not model:
+            return
+        if model != "shenava-koochik":
+            self._last_whisper_model = model
+        if model != self.settings.model:
             self.settings.model = model
             self.settings.save()
+
+        if model == "shenava-koochik" and self.settings.language != "fa":
+            index = self._language_select.findData("fa")
+            if index >= 0:
+                self._language_select.blockSignals(True)
+                self._language_select.setCurrentIndex(index)
+                self._language_select.blockSignals(False)
+            self.settings.language = "fa"
+            self.settings.save()
+            self._toast.show_message(
+                "Shenava is Persian-only — language set to فارسی.", 3600
+            )
+
         if self._state == "idle":
             self._update_idle_hint()
 
@@ -528,18 +547,31 @@ class MainWindow(QWidget):
             return
         self.settings.language = code
         self.settings.save()
+
+        current = self._model_select.currentData()
+        if code == "fa" and current != "shenava-koochik":
+            if current and current != "shenava-koochik":
+                self._last_whisper_model = current
+            index = self._model_select.findData("shenava-koochik")
+            if index >= 0:
+                self._model_select.setCurrentIndex(index)
+                self._toast.show_message(
+                    "Shenava Koochik selected for Persian.", 3200
+                )
+        elif code != "fa" and current == "shenava-koochik":
+            index = self._model_select.findData(self._last_whisper_model)
+            if index >= 0:
+                self._model_select.setCurrentIndex(index)
+
         if self._state == "idle":
             self._update_idle_hint()
-        if code == "fa" and self._model_select.currentData() in (
-            "tiny",
-            "base",
-            "small",
-        ):
-            self._toast.show_message(
-                "For Persian, Turbo or Large v3 is far more accurate.", 4200
-            )
 
     def _update_idle_hint(self) -> None:
+        if self._model_select.currentData() == "shenava-koochik":
+            self._hint.setText(
+                "Shenava Koochik — Persian ASR, 460 MB, runs offline."
+            )
+            return
         weak = self._model_select.currentData() in ("tiny", "base", "small")
         if self.settings.language == "fa" and weak:
             self._hint.setText(
@@ -589,16 +621,22 @@ class MainWindow(QWidget):
         log(f"Session starting: model={model} device={device!r} language={self.settings.language}")
 
         try:
+            backend = "shenava" if model == "shenava-koochik" else "whisper"
+            language = "fa" if backend == "shenava" else self.settings.language
             self._engine = engine.Engine(
                 local_path,
-                self.settings.language,
+                language,
                 on_event=self._emit_event,
                 on_status=lambda state, msg: self._bridge.status.emit(state, msg),
+                backend=backend,
             )
+            shenava = backend == "shenava"
             self._segmenter = engine.Segmenter(
                 self._engine,
-                silence_s=self.settings.silence_ms / 1000.0,
+                silence_s=0.9 if shenava else self.settings.silence_ms / 1000.0,
                 max_s=self.settings.max_segment_s,
+                preroll_s=0.5 if shenava else 0.3,
+                tail_s=0.35 if shenava else 0.2,
             )
             self._engine.start()
 
@@ -615,7 +653,7 @@ class MainWindow(QWidget):
             self._stop_session(keep_status=True)
             self._set_state("error", "Could not start")
 
-    def _stop_session(self, keep_status: bool = False) -> None:
+    def _stop_session(self, keep_status: bool = False, worker_timeout: float = 0.6) -> None:
         """Stop everything and always restore the idle controls.
 
         The UI is reset before the worker threads are joined, so the button can
@@ -634,7 +672,7 @@ class MainWindow(QWidget):
         self._capture = None
         self._engine = None
         self._segmenter = None
-        self._teardown(capture, worker)
+        self._teardown(capture, worker, worker_timeout)
 
         try:
             self.view.promote_partial()
@@ -645,7 +683,7 @@ class MainWindow(QWidget):
         if was_running:
             log("Session stopped")
 
-    def _teardown(self, capture, worker) -> None:
+    def _teardown(self, capture, worker, worker_timeout: float = 0.6) -> None:
         if capture is not None:
             try:
                 capture.stop()
@@ -661,7 +699,7 @@ class MainWindow(QWidget):
             except Exception as exc:
                 log("Engine stop failed", exc)
             try:
-                worker.join(timeout=0.6)
+                worker.join(timeout=worker_timeout)
             except Exception as exc:
                 log("Engine join failed", exc)
 
@@ -1276,7 +1314,7 @@ class MainWindow(QWidget):
     def closeEvent(self, event) -> None:  # noqa: N802
         try:
             self._running = False
-            self._stop_session(keep_status=True)
+            self._stop_session(keep_status=True, worker_timeout=2.5)
             self._save_geometry()
             if self._mini is not None:
                 self._mini.hide()

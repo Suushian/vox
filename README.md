@@ -12,7 +12,7 @@ Vox taps the Windows audio engine directly (WASAPI loopback), so it hears exactl
 
 - **System audio, not microphone** — WASAPI loopback capture; works with headphones and speakers alike.
 - **Live, not after-the-fact** — text appears as you speak (~1 s behind), then settles into a committed paragraph when the speaker pauses.
-- **Language control** — auto-detect, or pin English, Persian, Arabic, Spanish and ten more. Persian and Arabic render right-to-left with correct shaping and leading.
+- **Language control** — auto-detect, or pin English, Persian, Arabic, Spanish and ten more. Persian and Arabic render right-to-left with correct shaping and leading. Choosing **فارسی** switches to the bundled **Shenava Koochik** Persian model automatically.
 - **Accurate by default** — Whisper `small` with beam search on committed segments, contextual prompting from the previous sentence, hallucination and repetition filtering.
 - **Runs offline** — model weights download once, then transcription is fully local. No accounts, no API keys, no telemetry.
 - **Copy-paste throughout** — select any text with the mouse (`Ctrl+C`), copy everything (`Ctrl+Shift+C`), or use the Copy button and right-click menu. Plain text lands on the clipboard, ready for any editor.
@@ -107,7 +107,7 @@ Right-click the transcript for **Copy**, **Copy all**, **Select all** and **Clea
 
 ## Languages, including Persian
 
-The language menu pins the spoken language or leaves it on **Auto**. All Whisper languages are available; the menu lists the most common ones, and any other language can be set in `%APPDATA%\Vox\settings.json` (`"language": "xx"`).
+The language menu pins the spoken language or leaves it on **Auto**. Selecting **فارسی** also selects **Shenava Koochik** — a 114M FastConformer CTC model trained for Persian — because it is both faster and more accurate than Whisper `small` for Farsi. Whisper models remain available in the model menu under their own section if you prefer multilingual behaviour. All Whisper languages are available; the menu lists the most common ones, and any other language can be set in `%APPDATA%\Vox\settings.json` (`"language": "xx"`).
 
 Persian (فارسی) is a first-class target:
 
@@ -123,8 +123,8 @@ Accuracy is model-bound. Whisper `small` is usable for English but **weak for Pe
 
 | Persian use case | Recommended model |
 |---|---|
-| Clean studio speech, fast drafts | `large-v3-turbo` (GPU or 8+ core CPU) |
-| Best accuracy, accents, technical terms | `large-v3` |
+| Any Persian, CPU-only | `Shenava Koochik` (auto-selected) |
+| Best accuracy, accents, technical terms | `large-v3` (Whisper) |
 | Quick notes on a weak laptop | `small` (expect errors) |
 
 ## Models and speed
@@ -137,6 +137,7 @@ Accuracy is model-bound. Whisper `small` is usable for English but **weak for Pe
 | `medium` | 1.5 GB | high accuracy, strong CPU | slower than real time |
 | `large-v3-turbo` | 1.6 GB | near-large accuracy at ~3–5× the speed | close to real time |
 | `large-v3` | 3 GB | best accuracy, GPU recommended | not real time |
+| `shenava-koochik` | **460 MB** | **Persian only**, Shenava 114M CTC | ~0.25 s per 10 s of audio |
 
 Accuracy comes from three things working together: the model size, beam search on committed segments (partial lines use a fast greedy pass), and a short `initial_prompt` built from recent text so names and punctuation stay consistent across pauses.
 
@@ -156,7 +157,7 @@ energy VAD  ──►  utterance segmentation (0.6 s pause closes a segment)
 ```
 
 - `app/audio.py` — device enumeration and the loopback capture thread.
-- `app/engine.py` — segmenter (VAD + chunking) and the Whisper worker.
+- `app/engine.py` — segmenter (VAD + chunking), the Whisper worker and the Shenava CTC backend.
 - `app/models.py` — model storage, resumable downloads, free-space checks.
 - `app/dialogs.py` — model manager and paragraph editor.
 - `app/hotkey.py` — Windows global hotkey (Ctrl+Alt+Space).

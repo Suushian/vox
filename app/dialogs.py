@@ -71,10 +71,14 @@ class ModelRow(QFrame):
         self.meta = QLabel("")
         self.meta.setObjectName("modelMeta")
 
-        self.badge = QLabel("BEST FOR PERSIAN")
+        self.badge = QLabel(
+            "PERSIAN" if name == "shenava-koochik" else "BEST FOR PERSIAN"
+        )
         self.badge.setObjectName("badge")
         self.badge.setFixedHeight(18)
-        self.badge.setVisible(name in ("large-v3-turbo", "large-v3"))
+        self.badge.setVisible(
+            name in ("shenava-koochik", "large-v3-turbo", "large-v3")
+        )
 
         self.action = QPushButton("Download")
         self.action.setObjectName("modelAction")

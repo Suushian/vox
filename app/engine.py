@@ -74,6 +74,8 @@ def _normalize_persian(text: str) -> str:
     text = text.replace("?", "؟").replace(";", "؛")
     text = re.sub(r"(?<=[\u0600-\u06FF])\s*,\s*", "، ", text)
     text = re.sub(r"\s+([.،؛؟!])", r"\1", text)
+    # Join the common verbal prefixes that ASR often splits with a space.
+    text = re.sub(r"(?<![\w\u200c])(نمی|می)\s+(?=[آ-ی])", "\\1\u200c", text)
     text = re.sub(r"([،؛])(?=\S)", r"\1 ", text)
     text = re.sub(r"[ \t]+", " ", text)
     return text.strip()
@@ -118,12 +120,14 @@ class Engine(threading.Thread):
         language: str,
         on_event: EventCallback,
         on_status: StatusCallback,
+        backend: str = "whisper",
     ) -> None:
         super().__init__(daemon=True, name="vox-engine")
         self._model_name = model_name
         self._language = language
         self._on_event = on_event
         self._on_status = on_status
+        self.backend = backend
 
         self._cv = threading.Condition()
         self._finals: Deque[Job] = collections.deque()
@@ -136,6 +140,9 @@ class Engine(threading.Thread):
 
     # ------------------------------------------------------------------ model
     def _load(self):
+        if self.backend == "shenava":
+            return self._load_shenava()
+
         from faster_whisper import WhisperModel
 
         os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
@@ -178,6 +185,22 @@ class Engine(threading.Thread):
                     self._on_status("loading", "GPU unavailable — switching to CPU")
                 continue
         raise RuntimeError(str(last_error) if last_error else "Model could not be loaded")
+
+    def _load_shenava(self):
+        import sherpa_onnx
+
+        folder = Path(self._model_name)
+        model_path = folder / "model.onnx"
+        tokens_path = folder / "tokens.txt"
+        if not model_path.exists() or not tokens_path.exists():
+            raise RuntimeError("Shenava model files are missing")
+        self.device = "cpu"
+        return sherpa_onnx.OfflineRecognizer.from_nemo_ctc(
+            model=str(model_path),
+            tokens=str(tokens_path),
+            num_threads=max(1, min(4, os.cpu_count() or 2)),
+            decoding_method="greedy_search",
+        )
 
     # ------------------------------------------------------------------- loop
     def run(self) -> None:
@@ -222,6 +245,15 @@ class Engine(threading.Thread):
     def _transcribe(self, job: Job) -> str:
         if job.audio.size < int(SR * 0.15):
             return ""
+
+        if self.backend == "shenava":
+            stream = self._model.create_stream()
+            stream.accept_waveform(
+                SR, np.ascontiguousarray(job.audio, dtype=np.float32)
+            )
+            self._model.decode_stream(stream)
+            text = _normalize_persian(_clean(getattr(stream.result, "text", "") or ""))
+            return text
 
         final = job.kind == "final"
         language = None if self._language in (None, "", "auto") else self._language
@@ -326,15 +358,20 @@ class Segmenter:
         engine: Engine,
         silence_s: float = 0.6,
         max_s: float = 18.0,
+        preroll_s: float = 0.3,
+        tail_s: float = 0.2,
     ) -> None:
         self._engine = engine
         self.silence_s = silence_s
         self.max_s = max_s
+        self.tail_s = tail_s
 
         self._carry = np.zeros(0, dtype=np.float32)
         self._buf: list[np.ndarray] = []
         self._voice_end = 0
-        self._preroll: Deque[np.ndarray] = collections.deque(maxlen=10)
+        self._preroll: Deque[np.ndarray] = collections.deque(
+            maxlen=max(1, int(preroll_s / (FRAME / SR)))
+        )
 
         self._active = False
         self._seg_id = 0
@@ -422,7 +459,7 @@ class Segmenter:
     def _finalize(self) -> None:
         audio = np.concatenate(self._buf) if self._buf else np.zeros(0, dtype=np.float32)
         if self._voiced >= 0.35 and self._voice_end > 0:
-            audio = audio[: self._voice_end * FRAME + int(0.2 * SR)]
+            audio = audio[: self._voice_end * FRAME + int(self.tail_s * SR)]
             self._engine.submit_final(
                 self._seg_id, audio, self._seg_start, self._prompt
             )

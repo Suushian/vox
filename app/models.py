@@ -16,6 +16,7 @@ import requests
 from app.config import MODELS, models_dir
 
 REPOS = {
+    "shenava-koochik": "Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx",
     "tiny": "Systran/faster-whisper-tiny",
     "base": "Systran/faster-whisper-base",
     "small": "Systran/faster-whisper-small",
@@ -26,6 +27,7 @@ REPOS = {
 
 # Approximate download size in bytes (used for the progress denominator).
 SIZES = {
+    "shenava-koochik": 460_000_000,
     "tiny": 78_200_000,
     "base": 147_900_000,
     "small": 486_200_000,
@@ -44,6 +46,15 @@ FILES = (
     "preprocessor_config.json",
 )
 
+SHENAVA_FILES = (
+    "model.onnx",
+    "tokens.txt",
+    "persian_itn.py",
+    "hotwords_fa.txt",
+)
+
+FILE_SETS = {"shenava-koochik": SHENAVA_FILES}
+
 ProgressFn = Callable[[int, int, float], None]
 StopFn = Callable[[], bool]
 
@@ -57,9 +68,9 @@ def label(name: str) -> str:
 
 def human_size(num: float) -> str:
     for unit in ("B", "KB", "MB", "GB"):
-        if num < 1024 or unit == "GB":
+        if num < 1000 or unit == "GB":
             return f"{num:.0f} {unit}" if unit != "GB" else f"{num:.2f} GB"
-        num /= 1024
+        num /= 1000
     return f"{num:.0f} GB"
 
 
@@ -70,6 +81,8 @@ def model_dir(name: str) -> Path:
 def is_ready(name: str) -> bool:
     """True when every required file is present locally."""
     folder = model_dir(name)
+    if name == "shenava-koochik":
+        return (folder / "model.onnx").exists() and (folder / "tokens.txt").exists()
     if not (folder / "model.bin").exists():
         return False
     if not (folder / "config.json").exists():
@@ -153,7 +166,7 @@ def download(
             on_progress(done_total, max(total_hint, done_total), speed)
             last_report = now
 
-    for filename in FILES:
+    for filename in FILE_SETS.get(name, FILES):
         target = folder / filename
         part = folder / (filename + ".part")
         if target.exists() and target.stat().st_size > 0:

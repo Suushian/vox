@@ -76,6 +76,19 @@ QComboBox:focus { border-color: @BORDER_2@; }
 QComboBox:on { border-color: @BORDER_2@; color: @TEXT@; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox:disabled { color: #4C525A; border-color: #191C21; background: #121418; }
+
+QPushButton#modelPicker {
+    background: @SURFACE_2@;
+    border: 1px solid @BORDER@;
+    border-radius: 9px;
+    padding: 0 10px;
+    color: @TEXT_DIM@;
+    font-size: 12px;
+    text-align: left;
+}
+QPushButton#modelPicker:hover { border-color: @BORDER_2@; color: @TEXT@; }
+QPushButton#modelPicker:focus { border-color: @ACCENT_LO@; }
+QPushButton#modelPicker:disabled { color: #4C525A; border-color: #191C21; background: #121418; }
 QComboBox::down-arrow { image: none; width: 0px; height: 0px; }
 QComboBox QAbstractItemView {
     background: @SURFACE_2@;

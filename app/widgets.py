@@ -492,6 +492,17 @@ class TranscriptView(QTextEdit):
         self._text_anim: QVariantAnimation | None = None
         self._text_range: tuple[int, int, QColor] | None = None
         self._scroll_anim: QPropertyAnimation | None = None
+        self._live_target = ""
+        self._live_pending = ""
+        self._live_start_pos = 0
+        self._token_anims: list[QVariantAnimation] = []
+        self._commit_anim: QVariantAnimation | None = None
+        self._commit_range: tuple[int, int] | None = None
+        self._pending_commit: tuple[str, float] | None = None
+        self._partial_color = QColor("#8F959E")
+        self._reveal_timer = QTimer(self)
+        self._reveal_timer.setInterval(55)
+        self._reveal_timer.timeout.connect(self._reveal_tick)
         self._caret_on = True
         self._caret_timer = QTimer(self)
         self._caret_timer.setInterval(560)
@@ -515,11 +526,9 @@ class TranscriptView(QTextEdit):
         self._final_fmt.setForeground(QColor(theme.TEXT))
         self._final_fmt.setFont(body)
 
-        italic = QFont(body)
-        italic.setItalic(True)
         self._partial_fmt = QTextCharFormat()
-        self._partial_fmt.setForeground(QColor("#7D838C"))
-        self._partial_fmt.setFont(italic)
+        self._partial_fmt.setForeground(QColor(self._partial_color))
+        self._partial_fmt.setFont(body)
 
         small = ui_font(max(11, self._font_size - 5))
         self._stamp_fmt = QTextCharFormat()
@@ -532,11 +541,20 @@ class TranscriptView(QTextEdit):
         self._font_size = size
         self._apply_typography()
         # Re-render existing content with the new type scale.
+        self._reveal_timer.stop()
+        self._stop_token_anims(finalize=False)
+        self._stop_commit_anim()
         self._stop_text_animation()
         blocks = list(self._blocks)
-        partial, partial_from = self._partial_text, self._partial_from
+        partial = self._live_target or self._partial_text
+        partial_from = self._partial_from
         self._committed_len = 0
         self._partial_active = False
+        self._partial_text = ""
+        self._live_target = ""
+        self._live_pending = ""
+        self._pending_commit = None
+        self._live_start_pos = 0
         self._blocks = []
         super().clear()
         for text, start in blocks:
@@ -550,11 +568,87 @@ class TranscriptView(QTextEdit):
     def set_animated(self, animated: bool) -> None:
         self._animated = animated
         if not animated:
+            if self._partial_active:
+                self._flush_pending()
+                if self._pending_commit is not None:
+                    self._finish_pending_commit()
+                elif self._partial_text:
+                    self._paint_solid(
+                        self._live_start_pos,
+                        len(self._partial_text),
+                        self._partial_color,
+                    )
+                self.changed.emit()
             self._stop_text_animation()
             if self._scroll_anim is not None:
                 self._scroll_anim.stop()
 
     # --------------------------------------------------------------- mutation
+    def _paint_solid(self, start: int, length: int, color: QColor) -> None:
+        if length <= 0 or start < 0:
+            return
+        if start + length > self.document().characterCount():
+            return
+        cursor = QTextCursor(self.document())
+        cursor.setPosition(start)
+        cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+        fmt = QTextCharFormat()
+        fmt.setForeground(QColor(color))
+        cursor.mergeCharFormat(fmt)
+
+    def _stop_token_anims(self, finalize: bool = True) -> None:
+        for animation in list(self._token_anims):
+            animation.stop()
+        self._token_anims.clear()
+        if finalize and self._partial_active:
+            self._paint_solid(
+                self._live_start_pos, len(self._partial_text), self._partial_color
+            )
+
+    def _stop_commit_anim(self) -> None:
+        if self._commit_anim is not None:
+            self._commit_anim.stop()
+            self._commit_anim = None
+        if self._commit_range is not None:
+            start, length = self._commit_range
+            self._paint_solid(start, length, QColor(theme.TEXT))
+            self._commit_range = None
+
+    def _animate_token(self, start: int, length: int) -> None:
+        if length <= 0:
+            return
+        if not self._animated:
+            self._paint_solid(start, length, self._partial_color)
+            return
+        base = QColor(self._partial_color)
+        animation = QVariantAnimation(self)
+        animation.setDuration(300)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+
+        def apply(value: float) -> None:
+            if start + length > self.document().characterCount():
+                return
+            color = QColor(base)
+            color.setAlphaF(0.08 + 0.92 * float(value))
+            cursor = QTextCursor(self.document())
+            cursor.setPosition(start)
+            cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+            fmt = QTextCharFormat()
+            fmt.setForeground(color)
+            cursor.mergeCharFormat(fmt)
+
+        def finished() -> None:
+            apply(1.0)
+            if animation in self._token_anims:
+                self._token_anims.remove(animation)
+
+        animation.valueChanged.connect(apply)
+        animation.finished.connect(finished)
+        self._token_anims.append(animation)
+        animation.start()
+
     def _partial_start(self) -> int:
         last = max(0, self.document().characterCount() - 1)
         return min(max(0, self._committed_len), last)
@@ -596,27 +690,299 @@ class TranscriptView(QTextEdit):
         animation.valueChanged.connect(
             lambda value: self._paint_text_range(start, length, base, value)
         )
-        animation.finished.connect(lambda: self._paint_text_range(start, length, base, 1.0))
+        animation.finished.connect(
+            lambda: self._paint_text_range(start, length, base, 1.0)
+        )
         self._text_anim = animation
         animation.start()
 
-    def _strip_partial(self) -> None:
+    def _start_live(self, start: float) -> None:
+        if self._partial_active:
+            return
+        cursor = QTextCursor(self.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if self._committed_len:
+            cursor.insertText("\n")
+        self._partial_active = True
+        self._partial_text = ""
+        self._live_target = ""
+        self._live_pending = ""
+        self._partial_from = start
+        self._live_start_pos = cursor.position()
+        self._after_change()
+
+    def _remove_live(self) -> None:
         if not self._partial_active:
             return
+        self._reveal_timer.stop()
+        self._stop_token_anims(finalize=False)
         self._stop_text_animation()
         cursor = QTextCursor(self.document())
-        cursor.setPosition(self._partial_start())
+        start = self._live_start_pos - (1 if self._committed_len else 0)
+        cursor.setPosition(max(0, start))
         cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
         cursor.removeSelectedText()
         self._partial_active = False
         self._partial_text = ""
+        self._live_target = ""
+        self._live_pending = ""
+        self._pending_commit = None
+        self._live_start_pos = 0
+        self._after_change()
 
-    def add_final(self, text: str, start: float = 0.0) -> None:
-        text = text.strip()
+    @staticmethod
+    def _common_prefix(left: str, right: str) -> int:
+        limit = min(len(left), len(right))
+        index = 0
+        while index < limit and left[index] == right[index]:
+            index += 1
+        return index
+
+    @staticmethod
+    def _common_suffix(left: str, right: str, prefix: int) -> int:
+        limit = min(len(left) - prefix, len(right) - prefix)
+        count = 0
+        while count < limit and left[-1 - count] == right[-1 - count]:
+            count += 1
+        return count
+
+    def _queue_pending(self, text: str) -> None:
+        self._live_pending = text
         if not text:
+            self._reveal_timer.stop()
+            return
+        self._set_reveal_speed()
+        if not self._reveal_timer.isActive():
+            self._reveal_timer.start()
+
+    def _set_reveal_speed(self) -> None:
+        words = len(self._live_pending.split())
+        if words > 20:
+            self._reveal_timer.setInterval(22)
+        elif words > 10:
+            self._reveal_timer.setInterval(35)
+        else:
+            self._reveal_timer.setInterval(60)
+
+    def _next_chunk(self) -> str:
+        pending = self._live_pending
+        if not pending:
+            return ""
+        match = re.match(r"\s*\S+\s*", pending)
+        return match.group(0) if match is not None else pending
+
+    def _format_live_block(self) -> None:
+        block = self.document().lastBlock()
+        if not block.isValid():
+            return
+        fmt = QTextBlockFormat()
+        height = QTextBlockFormat.LineHeightTypes.ProportionalHeight.value
+        rtl = bool(_RTL_CHARS.search(block.text()))
+        fmt.setLayoutDirection(
+            Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight
+        )
+        fmt.setAlignment(
+            (Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft)
+            | Qt.AlignmentFlag.AlignAbsolute
+        )
+        fmt.setLineHeight(184 if rtl else 158, height)
+        fmt.setTopMargin(18 if block.blockNumber() else 0)
+        QTextCursor(block).setBlockFormat(fmt)
+
+    def _reveal_tick(self) -> None:
+        if not self._partial_active or not self._live_pending:
+            self._reveal_timer.stop()
+            if self._partial_active:
+                self.changed.emit()
+            return
+        chunk = self._next_chunk()
+        if not chunk:
+            self._reveal_timer.stop()
             return
         cursor = QTextCursor(self.document())
-        self._strip_partial()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        start = cursor.position()
+        cursor.insertText(chunk, self._partial_fmt)
+        first_token = not self._partial_text
+        self._partial_text += chunk
+        self._live_pending = self._live_pending[len(chunk) :]
+        if self._live_pending:
+            self._set_reveal_speed()
+        self._animate_token(start, len(chunk))
+        self._format_live_block()
+        self._caret_on = True
+        if first_token:
+            self.changed.emit()
+        if self._stick:
+            self._to_bottom()
+        if not self._live_pending:
+            self._reveal_timer.stop()
+            self.changed.emit()
+            self._finish_pending_commit()
+
+    def _finish_pending_commit(self) -> None:
+        if self._pending_commit is None or self._live_pending:
+            return
+        text, start = self._pending_commit
+        self._pending_commit = None
+        self._commit_live(text, start)
+
+    def _reconcile_live(self, new_text: str, allow_shrink: bool) -> None:
+        visible = self._partial_text
+        if new_text.startswith(visible):
+            self._queue_pending(new_text[len(visible) :])
+            return
+        if allow_shrink and visible.startswith(new_text):
+            self._reveal_timer.stop()
+            self._stop_token_anims(finalize=False)
+            cursor = QTextCursor(self.document())
+            cursor.setPosition(self._live_start_pos + len(new_text))
+            cursor.movePosition(
+                QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor
+            )
+            cursor.removeSelectedText()
+            self._partial_text = new_text
+            self._queue_pending("")
+            self._paint_solid(
+                self._live_start_pos, len(self._partial_text), self._partial_color
+            )
+            return
+        common = self._common_prefix(visible, new_text)
+        suffix = self._common_suffix(visible, new_text, common)
+        self._reveal_timer.stop()
+        self._stop_token_anims(finalize=False)
+
+        if suffix > 0:
+            # Punctuation or a word changed in the middle: edit only that span
+            # and keep the already-typed tail untouched.
+            start = self._live_start_pos + common
+            end = self._live_start_pos + len(visible) - suffix
+            cursor = QTextCursor(self.document())
+            cursor.setPosition(start)
+            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            cursor.removeSelectedText()
+            middle = new_text[common : len(new_text) - suffix]
+            if middle:
+                cursor = QTextCursor(self.document())
+                cursor.setPosition(start)
+                cursor.insertText(middle, self._partial_fmt)
+            self._partial_text = new_text
+            self._live_pending = ""
+            self._format_live_block()
+            self._paint_solid(
+                self._live_start_pos, len(self._partial_text), self._partial_color
+            )
+            return
+
+        cursor = QTextCursor(self.document())
+        cursor.setPosition(self._live_start_pos + common)
+        cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+        cursor.removeSelectedText()
+        self._partial_text = visible[:common]
+        self._queue_pending(new_text[common:])
+        self._format_live_block()
+        if self._partial_text:
+            self._paint_solid(
+                self._live_start_pos, len(self._partial_text), self._partial_color
+            )
+
+    def set_partial(self, text: str, start: float = 0.0) -> None:
+        text = text.strip()
+        if not text:
+            if self._partial_active:
+                self._remove_live()
+            return
+        if not self._partial_active:
+            self._start_live(start)
+        self._partial_from = start
+        self._live_target = text
+        self._reconcile_live(text, allow_shrink=False)
+        if self._stick:
+            self._to_bottom()
+        self.changed.emit()
+
+    def _flush_pending(self) -> None:
+        if not self._live_pending:
+            return
+        cursor = QTextCursor(self.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.insertText(self._live_pending, self._partial_fmt)
+        self._partial_text += self._live_pending
+        self._live_pending = ""
+        self._reveal_timer.stop()
+
+    def _tween_to_final(self, start: int, length: int) -> None:
+        self._stop_commit_anim()
+        if not self._animated or length <= 0:
+            self._paint_solid(start, length, QColor(theme.TEXT))
+            return
+        self._commit_range = (start, length)
+        animation = QVariantAnimation(self)
+        animation.setDuration(220)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        begin = QColor(self._partial_color)
+        end = QColor(theme.TEXT)
+
+        def apply(value: float) -> None:
+            if start + length > self.document().characterCount():
+                return
+            color = QColor(
+                int(begin.red() + (end.red() - begin.red()) * value),
+                int(begin.green() + (end.green() - begin.green()) * value),
+                int(begin.blue() + (end.blue() - begin.blue()) * value),
+            )
+            self._paint_solid(start, length, color)
+
+        animation.valueChanged.connect(apply)
+        animation.finished.connect(lambda: self._paint_solid(start, length, end))
+        self._commit_anim = animation
+        animation.start()
+
+    def _commit_live(self, text: str, start: float) -> None:
+        self._reveal_timer.stop()
+        self._flush_pending()
+        visible = self._partial_text
+        common = self._common_prefix(visible, text)
+        if common < len(visible):
+            self._stop_token_anims(finalize=False)
+            cursor = QTextCursor(self.document())
+            cursor.setPosition(self._live_start_pos + common)
+            cursor.movePosition(
+                QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor
+            )
+            cursor.removeSelectedText()
+            visible = visible[:common]
+            self._partial_text = visible
+        if len(visible) < len(text):
+            cursor = QTextCursor(self.document())
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            cursor.insertText(text[len(visible) :], self._final_fmt)
+            self._partial_text = text
+        self._stop_token_anims(finalize=False)
+
+        text_start = self._live_start_pos
+        if self._timestamps:
+            cursor = QTextCursor(self.document())
+            cursor.setPosition(text_start)
+            cursor.insertText(f"{_stamp(start)}   ", self._stamp_fmt)
+            text_start += len(f"{_stamp(start)}   ")
+
+        total = len(text)
+        self._tween_to_final(text_start, total)
+        self._committed_len = text_start + total
+        self._blocks.append((text, start))
+        self._partial_active = False
+        self._partial_text = ""
+        self._live_target = ""
+        self._live_pending = ""
+        self._pending_commit = None
+        self._live_start_pos = 0
+        self._after_change()
+
+    def _append_committed(self, text: str, start: float) -> None:
+        cursor = QTextCursor(self.document())
         cursor.movePosition(QTextCursor.MoveOperation.End)
         if self._committed_len:
             cursor.insertText("\n")
@@ -629,49 +995,57 @@ class TranscriptView(QTextEdit):
         self._after_change()
         self._animate_text(text_start, len(text), theme.TEXT)
 
-    def set_partial(self, text: str, start: float = 0.0) -> None:
+    def add_final(self, text: str, start: float = 0.0) -> None:
         text = text.strip()
         if not text:
-            if self._partial_active:
-                self._strip_partial()
-                self._after_change()
             return
-        cursor = QTextCursor(self.document())
-        self._strip_partial()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        if self._committed_len:
-            cursor.insertText("\n")
-        self._partial_active = True
-        self._partial_text = text
-        self._partial_from = start
-        text_start = cursor.position()
-        cursor.insertText(text, self._partial_fmt)
-        self._after_change()
-        self._animate_text(text_start, len(text), "#7D838C")
+        if not self._partial_active:
+            self._append_committed(text, start)
+            return
+        visible = self._partial_text
+        if text == visible and not self._live_pending:
+            self._commit_live(text, start)
+            return
+        common = self._common_prefix(visible, text)
+        if visible and common < min(3, len(visible), len(text)) and not visible.startswith(text):
+            self._pending_commit = None
+            self._commit_live(text, start)
+            return
+        self._pending_commit = (text, start)
+        self._live_target = text
+        self._reconcile_live(text, allow_shrink=True)
+        if self._partial_text == text and not self._live_pending:
+            self._finish_pending_commit()
 
     def promote_partial(self) -> None:
         """Commit a live block when a session ends mid-utterance."""
-        if not self._partial_active or not self._partial_text:
+        if not self._partial_active:
             return
-        text, start = self._partial_text, self._partial_from
-        self._strip_partial()
-        self.add_final(text, start)
+        text = self._live_target or self._partial_text
+        if not text:
+            self._remove_live()
+            return
+        self._pending_commit = None
+        self._commit_live(text, self._partial_from)
 
     def set_final_text(self, text: str) -> None:
         """Replace the whole document (used after a restyle)."""
-        self._committed_len = 0
-        self._partial_active = False
-        self._partial_text = ""
-        self._blocks = []
-        super().clear()
+        self.clear_transcript()
         if text.strip():
             self.add_final(text)
 
     def clear_transcript(self) -> None:
+        self._reveal_timer.stop()
+        self._stop_token_anims(finalize=False)
+        self._stop_commit_anim()
         self._stop_text_animation()
         self._committed_len = 0
         self._partial_active = False
         self._partial_text = ""
+        self._live_target = ""
+        self._live_pending = ""
+        self._pending_commit = None
+        self._live_start_pos = 0
         self._blocks = []
         super().clear()
         self._after_change()
@@ -762,10 +1136,13 @@ class TranscriptView(QTextEdit):
             self._to_bottom()
 
     def is_empty(self) -> bool:
-        return not self._blocks and not self._partial_active
+        return not self._blocks and not self._partial_text
 
     def committed_text(self) -> str:
         return " ".join(text for text, _ in self._blocks).strip()
+
+    def pending_final_text(self) -> str | None:
+        return self._pending_commit[0] if self._pending_commit else None
 
     def plain_text(self) -> str:
         return self.document().toPlainText().strip()
@@ -800,10 +1177,17 @@ class TranscriptView(QTextEdit):
         return None
 
     def restore(self, blocks: list[tuple[str, float]], partial: tuple[str, float] | None = None) -> None:
+        self._reveal_timer.stop()
+        self._stop_token_anims(finalize=False)
+        self._stop_commit_anim()
         self._stop_text_animation()
         self._committed_len = 0
         self._partial_active = False
         self._partial_text = ""
+        self._live_target = ""
+        self._live_pending = ""
+        self._pending_commit = None
+        self._live_start_pos = 0
         self._blocks = []
         super().clear()
         for text, start in blocks:

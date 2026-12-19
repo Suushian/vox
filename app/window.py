@@ -786,7 +786,11 @@ class MainWindow(QWidget):
         self._undo_snapshot = None
         self.view.add_final(text, start)
         if self._segmenter is not None:
-            self._segmenter.set_prompt(self.view.committed_text())
+            prompt = self.view.committed_text()
+            pending = self.view.pending_final_text()
+            if pending:
+                prompt = f"{prompt} {pending}".strip()
+            self._segmenter.set_prompt(prompt)
         self._update_stats()
 
     def _on_status(self, state: str, message: str) -> None:

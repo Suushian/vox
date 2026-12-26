@@ -43,7 +43,7 @@ The build is unsigned, so Windows SmartScreen may show a warning: **More info �
 - **Mini overlay** — a small always-on-top window that keeps the newest words in view while you work elsewhere.
 - **Appearance** — follows the Windows light or dark setting, or stays on the one you pick in the More menu.
 - **Window memory** — position, size, maximised state, always-on-top, and overlay preference persist.
-- **Quiet motion** — short menu, search, and message transitions, and nothing that moves while Vox is idle. **Reduce motion** disables every effect.
+- **Motion for every action** — windows and dialogs rise in and fade out, minimise and maximise use the Windows animations, buttons and icons respond to touch, values roll, cleared text drifts away, and themes dissolve. Nothing animates while Vox is idle, and **Reduce motion** turns all of it off.
 - **Persistent errors** — an inline message with **Try again** and **Open log**; full tracebacks go to `%APPDATA%\Vox\vox.log`.
 - **Comfort** — a reading column of about 70 characters, adjustable text size, visible focus rings, and keyboard access to every control.
 
@@ -171,6 +171,7 @@ energy VAD ──► utterance segmentation (0.6 s pause closes a segment)
 - `app/widgets.py` — window parts, level meter, search, banner, mini overlay, transcript view with incremental typing.
 - `app/window.py` — layout, state machine, shortcuts, tray, session lifecycle.
 - `app/theme.py` — the light and dark neutral palettes, and the stylesheet.
+- `app/motion.py` — the shared animation engine and its durations and easings.
 
 Capture, segmentation, and decoding run on their own threads and report back through queued Qt signals; the UI thread never blocks.
 

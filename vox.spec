@@ -16,7 +16,7 @@ binaries = []
 # collect_all() cannot silently drop the audio or inference stack.
 hiddenimports = [
     "app", "app.main", "app.window", "app.widgets", "app.engine", "app.audio",
-    "app.log", "app.models", "app.dialogs", "app.hotkey",
+    "app.log", "app.models", "app.dialogs", "app.hotkey", "app.motion",
     "soundcard", "faster_whisper", "ctranslate2", "tokenizers", "sherpa_onnx",
     "huggingface_hub", "soxr", "av", "onnxruntime", "requests",
 ]

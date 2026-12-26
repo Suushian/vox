@@ -8,7 +8,7 @@ import sys
 from PySide6.QtGui import QFontDatabase, QIcon
 from PySide6.QtWidgets import QApplication
 
-from app import config, theme
+from app import config, motion, theme
 from app.log import install_excepthook, log
 from app.window import MainWindow
 
@@ -63,7 +63,9 @@ def main() -> int:
             min(window.height(), available.height()),
         )
     window.show()
-    return app.exec()
+    code = app.exec()
+    motion.stop_all(app, app.topLevelWidgets())
+    return code
 
 
 if __name__ == "__main__":

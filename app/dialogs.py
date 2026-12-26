@@ -6,17 +6,16 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
-    QPushButton,
     QScrollArea,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from app import config, models, widgets
+from app import config, models, motion, widgets
 
 SUMMARY = {
     "shenava-koochik": "Persian only. The best choice for Persian.",
@@ -59,6 +58,41 @@ class DownloadTask(QThread):
             self.cancelled.emit(self.name)
 
 
+class MotionDialog(QDialog):
+    """Dialog that rises in over a dimmed window and leaves the same way."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(config.APP_NAME)
+        self.setModal(True)
+        self._motion = motion.WindowMotion(self)
+        self._scrim: widgets.Scrim | None = None
+        self._leaving = False
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        widgets.native_frame(self)
+        if event.spontaneous():
+            return
+        self._leaving = False
+        self._motion.enter(240)
+        if self._scrim is None:
+            self._scrim = widgets.Scrim(self.parentWidget())
+
+    def done(self, result: int) -> None:
+        if self._leaving:
+            return
+        self._leaving = True
+        if self._scrim is not None:
+            self._scrim.leave()
+            self._scrim = None
+        self._motion.leave(lambda: self._closed(result))
+
+    def _closed(self, result: int) -> None:
+        super().done(result)
+        self._motion.reset()
+
+
 class ModelRow(QWidget):
     download = Signal(str)
     delete = Signal(str)
@@ -73,20 +107,15 @@ class ModelRow(QWidget):
         title.setObjectName("modelName")
         summary = QLabel(SUMMARY.get(name, ""))
         summary.setObjectName("modelMeta")
-        self.meta = QLabel("")
-        self.meta.setObjectName("modelMeta")
+        self.meta = widgets.RollingLabel(13, "MUTED", align_right=True)
 
-        self.action = QPushButton("Download")
+        self.action = widgets.Button("Download")
         self.action.clicked.connect(self._on_action)
-        self.remove = QPushButton("Delete")
-        self.remove.setObjectName("quiet")
+        self.remove = widgets.Button("Delete", "quiet")
         self.remove.setToolTip("Delete the downloaded model files")
         self.remove.clicked.connect(lambda: self.delete.emit(self.name))
 
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(4)
-        self.progress.hide()
+        self.progress = widgets.ProgressLine(padding=10)
 
         text = QVBoxLayout()
         text.setSpacing(3)
@@ -102,10 +131,30 @@ class ModelRow(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 13, 0, 13)
-        layout.setSpacing(10)
+        layout.setSpacing(0)
         layout.addLayout(top)
         layout.addWidget(self.progress)
+
+        self._effect: QGraphicsOpacityEffect | None = None
+        self._entered = motion.Value(self, 1.0, self._on_enter)
         self.refresh()
+
+    def enter(self, delay: int) -> None:
+        """Fade in as one step of the list's staggered entrance."""
+        if not motion.enabled():
+            return
+        self._effect = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self._effect)
+        self._entered.set(0.0)
+        self._entered.to(1.0, motion.SLOW, delay=delay, done=self._settle)
+
+    def _on_enter(self) -> None:
+        if self._effect is not None:
+            self._effect.setOpacity(self._entered())
+
+    def _settle(self) -> None:
+        self._effect = None
+        self.setGraphicsEffect(None)
 
     def refresh(self) -> None:
         ready = models.is_ready(self.name)
@@ -117,7 +166,7 @@ class ModelRow(QWidget):
             self.action.setText("Cancel")
             self.action.setToolTip("Cancel download")
             return
-        self.progress.hide()
+        self.progress.fold()
         partial = 0 if ready else self._partial_size()
         if partial:
             self.meta.setText(f"{models.human_size(partial)} of {size}")
@@ -144,9 +193,7 @@ class ModelRow(QWidget):
         self.refresh()
 
     def set_progress(self, done: int, total: int, speed: float) -> None:
-        percent = int(done * 100 / total) if total else 0
-        self.progress.show()
-        self.progress.setValue(percent)
+        self.progress.set_value(done * 100 / total if total else 0)
         eta = (total - done) / speed if speed > 1 else 0
         self.meta.setText(
             f"{models.human_size(done)} of {models.human_size(total)}, "
@@ -154,15 +201,13 @@ class ModelRow(QWidget):
         )
 
 
-class ModelDialog(QDialog):
+class ModelDialog(MotionDialog):
     """Download, resume, or delete speech models without leaving the app."""
 
     ready_to_start = Signal(str)
 
     def __init__(self, parent: QWidget, auto_model: str | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(config.APP_NAME)
-        self.setModal(True)
         self.resize(620, 610)
 
         self._rows: dict[str, ModelRow] = {}
@@ -207,9 +252,8 @@ class ModelDialog(QDialog):
         scroll.setWidget(holder)
 
         footer = QHBoxLayout()
-        self._disk = QLabel("")
-        self._disk.setObjectName("modelMeta")
-        close = QPushButton("Done")
+        self._disk = widgets.RollingLabel(13, "MUTED")
+        close = widgets.Button("Done")
         close.setDefault(True)
         close.clicked.connect(self.accept)
         footer.addWidget(self._disk, 1)
@@ -294,7 +338,9 @@ class ModelDialog(QDialog):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        widgets.native_frame(self)
+        if not event.spontaneous():
+            for index, row in enumerate(self._rows.values()):
+                row.enter(60 + index * 35)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._task is not None:
@@ -304,13 +350,11 @@ class ModelDialog(QDialog):
         super().closeEvent(event)
 
 
-class EditDialog(QDialog):
+class EditDialog(MotionDialog):
     """Correct one committed paragraph without touching the live stream."""
 
     def __init__(self, parent: QWidget, text: str) -> None:
         super().__init__(parent)
-        self.setWindowTitle(config.APP_NAME)
-        self.setModal(True)
         self.resize(560, 280)
 
         root = QVBoxLayout(self)
@@ -325,11 +369,9 @@ class EditDialog(QDialog):
 
         row = QHBoxLayout()
         row.addStretch(1)
-        cancel = QPushButton("Cancel")
-        cancel.setObjectName("quiet")
+        cancel = widgets.Button("Cancel", "quiet")
         cancel.clicked.connect(self.reject)
-        save = QPushButton("Save")
-        save.setObjectName("primary")
+        save = widgets.Button("Save", "primary")
         save.clicked.connect(self.accept)
         row.addWidget(cancel)
         row.addWidget(save)
@@ -337,10 +379,6 @@ class EditDialog(QDialog):
         root.addWidget(title)
         root.addWidget(self.edit, 1)
         root.addLayout(row)
-
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        widgets.native_frame(self)
 
     def value(self) -> str:
         return self.edit.toPlainText().strip()

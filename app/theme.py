@@ -91,15 +91,6 @@ QFrame#sheet {
 QFrame#separator { background: @BORDER@; border: none; }
 
 QLabel#wordmark { font-size: 13px; font-weight: 600; }
-QLabel#words { color: @MUTED@; font-size: 12px; }
-QLabel#status { color: @MUTED@; font-size: 13px; }
-QLabel#status[strong="true"] { color: @TEXT@; font-weight: 500; }
-QLabel#clock { color: @TEXT_DIM@; font-size: 13px; }
-
-QLabel#emptyTitle { font-size: 20px; font-weight: 600; }
-QLabel#emptySub { color: @TEXT_DIM@; font-size: 14px; }
-QLabel#emptyHint { color: @MUTED@; font-size: 12px; }
-
 QTextEdit#transcript {
     background: transparent;
     border: none;
@@ -107,40 +98,6 @@ QTextEdit#transcript {
     selection-background-color: @SELECTION@;
     selection-color: @TEXT@;
 }
-
-/* --------------------------------------------------------------- buttons */
-QPushButton {
-    background: @ELEMENT@;
-    border: none;
-    border-radius: 7px;
-    color: @TEXT@;
-    font-size: 13px;
-    font-weight: 500;
-    padding: 0 14px;
-    height: 32px;
-}
-QPushButton:hover { background: @ELEMENT_HOVER@; }
-QPushButton:pressed { background: @ELEMENT_ACTIVE@; }
-QPushButton:disabled { color: @FAINT@; }
-QPushButton:focus { border: 1px solid @MUTED@; }
-
-QPushButton#primary { background: @SOLID@; color: @SOLID_INK@; }
-QPushButton#primary:hover { background: @SOLID_HOVER@; }
-QPushButton#primary:pressed { background: @SOLID_ACTIVE@; }
-
-QPushButton#quiet { background: transparent; color: @MUTED@; padding: 0 10px; }
-QPushButton#quiet:hover { background: @ELEMENT_HOVER@; color: @TEXT@; }
-QPushButton#quiet:pressed { background: @ELEMENT_ACTIVE@; }
-QPushButton#quiet:disabled { color: @FAINT@; }
-
-QPushButton#jumpButton {
-    background: @POPUP@;
-    border: 1px solid @BORDER_STRONG@;
-    border-radius: 8px;
-    font-size: 12px;
-    padding: 0 12px;
-}
-QPushButton#jumpButton:hover { background: @ELEMENT_HOVER@; }
 
 /* ------------------------------------------------------------- scrollbar */
 QScrollBar:vertical { background: transparent; width: 12px; margin: 6px 0; }
@@ -186,17 +143,10 @@ QLineEdit#searchEdit {
     selection-background-color: @SELECTION@;
     selection-color: @TEXT@;
 }
-QLabel#searchCount { color: @MUTED@; font-size: 12px; }
 
 /* ---------------------------------------------------------------- notice */
 QFrame#banner { background: transparent; border: none; border-top: 1px solid @BORDER@; }
 QLabel#bannerText { font-size: 13px; }
-QProgressBar {
-    background: @ELEMENT_ACTIVE@;
-    border: none;
-    border-radius: 2px;
-}
-QProgressBar::chunk { background: @TEXT@; border-radius: 2px; }
 QLabel#toast {
     background: @SOLID@;
     color: @SOLID_INK@;
@@ -207,8 +157,6 @@ QLabel#toast {
 
 /* ---------------------------------------------------------- mini overlay */
 QFrame#miniShell { background: @POPUP@; border: none; }
-QLabel#miniFinal { color: @MUTED@; font-size: 13px; }
-QLabel#miniPartial { color: @TEXT@; font-size: 15px; }
 
 /* --------------------------------------------------------------- dialogs */
 QDialog { background: @SHEET@; }

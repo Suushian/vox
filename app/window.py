@@ -5,11 +5,9 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import (
-    QEasingCurve,
     QEvent,
     QObject,
     QPoint,
-    QPropertyAnimation,
     QTimer,
     QUrl,
     Qt,
@@ -18,6 +16,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
+    QFont,
     QIcon,
     QKeySequence,
     QShortcut,
@@ -28,7 +27,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QFrame,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -39,7 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import audio, config, dialogs, engine, models, theme, widgets
+from app import audio, config, dialogs, engine, models, motion, theme, widgets
 from app.log import log, log_path
 from app.config import Settings
 
@@ -65,6 +63,7 @@ class TitleBar(QWidget):
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton:
             return
+        self.window().settle()
         handle = self.window().windowHandle()
         if handle is not None and handle.startSystemMove():
             return
@@ -106,8 +105,7 @@ class MainWindow(QWidget):
         self._hotkey = None
         self._closing = False
         self._shown_once = False
-        self._window_anim = None
-        self._search_anim = None
+        self._motion = motion.WindowMotion(self, rise=18)
         self._last_whisper_model = (
             self.settings.model
             if self.settings.model != "shenava-koochik"
@@ -182,8 +180,7 @@ class MainWindow(QWidget):
 
         wordmark = QLabel(config.APP_NAME)
         wordmark.setObjectName("wordmark")
-        self._words_label = QLabel("")
-        self._words_label.setObjectName("words")
+        self._words_label = widgets.RollingLabel(12, "MUTED")
         layout.addWidget(widgets.Mark(14))
         layout.addSpacing(7)
         layout.addWidget(wordmark)
@@ -225,6 +222,13 @@ class MainWindow(QWidget):
         self._search_holder = QWidget()
         self._search_holder.setMinimumHeight(0)
         self._search_holder.setMaximumHeight(0)
+        self._search_open = motion.Value(
+            self._search_holder,
+            0.0,
+            lambda: self._search_holder.setMaximumHeight(
+                round(self._search.HEIGHT * self._search_open())
+            ),
+        )
         holder_layout = QVBoxLayout(self._search_holder)
         holder_layout.setContentsMargins(0, 0, 0, 0)
         self._search = widgets.SearchBar(self._search_holder)
@@ -249,18 +253,9 @@ class MainWindow(QWidget):
         """Opening copy, set exactly where the first words will appear."""
         self._empty = QWidget()
         self._empty.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self._empty_effect = QGraphicsOpacityEffect(self._empty)
-        self._empty_effect.setOpacity(1.0)
-        self._empty.setGraphicsEffect(self._empty_effect)
-
-        self._empty_title = QLabel("")
-        self._empty_title.setObjectName("emptyTitle")
-        self._empty_sub = QLabel("")
-        self._empty_sub.setObjectName("emptySub")
-        self._empty_sub.setWordWrap(True)
-        self._hint = QLabel("")
-        self._hint.setObjectName("emptyHint")
-        self._hint.setWordWrap(True)
+        self._empty_title = widgets.AnimatedLabel(20, "TEXT", QFont.Weight.DemiBold)
+        self._empty_sub = widgets.AnimatedLabel(14, "TEXT_DIM", wrap=True)
+        self._hint = widgets.AnimatedLabel(12, "MUTED", wrap=True)
 
         layout = QVBoxLayout(self._empty)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -299,19 +294,13 @@ class MainWindow(QWidget):
 
         for select in (self._device_select, self._model_select, self._language_select):
             layout.addWidget(select)
-        layout.addSpacing(12)
+        layout.addSpacing(4)
         layout.addStretch(1)
 
-        self._status = QLabel("")
-        self._status.setObjectName("status")
+        self._status = widgets.AnimatedLabel(13, "MUTED")
         self._meter = widgets.LevelMeter()
-        self._clock_label = QLabel("00:00")
-        self._clock_label.setObjectName("clock")
-        self._clock_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
+        self._clock_label = widgets.RollingLabel(13, "TEXT_DIM", align_right=True)
         self._clock_label.setMinimumWidth(42)
-        self._clock_label.hide()
         self._start_btn = widgets.StartButton("Start listening")
         self._start_btn.setToolTip("Start or stop listening (Ctrl+Space)")
         self._start_btn.clicked.connect(self._toggle)
@@ -320,7 +309,7 @@ class MainWindow(QWidget):
         layout.addWidget(self._meter)
         layout.addSpacing(6)
         layout.addWidget(self._clock_label)
-        layout.addSpacing(14)
+        layout.addSpacing(10)
         layout.addWidget(self._start_btn)
         return bar
 
@@ -584,14 +573,14 @@ class MainWindow(QWidget):
         self._device_select.setEnabled(not running)
         self._model_select.setEnabled(not running)
         self._language_select.setEnabled(not running)
-        self._meter.set_active(running)
+        if not running:
+            self._meter.set_active(False)
         if hasattr(self, "_tray_toggle"):
             self._tray_toggle.setText(
                 "Stop listening" if running else "Start listening"
             )
 
         if running:
-            self._clock_label.show()
             self._clock.start()
         else:
             self._clock.stop()
@@ -668,6 +657,7 @@ class MainWindow(QWidget):
     def _set_state(self, state: str, message: str = "") -> None:
         self._state = state
         self._status.setToolTip(message)
+        self._start_btn.set_busy(state == "starting")
         if state == "idle":
             self._set_status("")
             self._set_empty_copy(
@@ -682,6 +672,7 @@ class MainWindow(QWidget):
             )
         elif state == "listening":
             self._set_status("")
+            self._meter.set_active(True)
             self._set_empty_copy("Listening", "Play anything on this PC.")
         elif state == "error":
             self._set_status(_elide(message or "Something went wrong", 26), strong=True)
@@ -692,8 +683,10 @@ class MainWindow(QWidget):
 
     def _set_status(self, text: str, strong: bool = False) -> None:
         self._status.setText(text)
-        self._status.setProperty("strong", "true" if strong else "false")
-        self._restyle(self._status)
+        self._status.set_style(
+            "TEXT" if strong else "MUTED",
+            QFont.Weight.Medium if strong else QFont.Weight.Normal,
+        )
 
     def _set_empty_copy(self, title: str, subtitle: str) -> None:
         self._empty_title.setText(title)
@@ -734,6 +727,8 @@ class MainWindow(QWidget):
         else:
             text = self.view.copy_all()
             self._toast.show_message("Transcript copied" if text else "Nothing to copy")
+        if text:
+            self._copy_btn.confirm()
         self._update_stats()
 
     def _clear(self) -> None:
@@ -756,7 +751,7 @@ class MainWindow(QWidget):
         self._undo_snapshot = None
 
     def _escape(self) -> None:
-        if self._search.isVisible():
+        if self._search_open.target > 0.0:
             self._close_search()
         elif self._running:
             self._stop_session()
@@ -769,18 +764,11 @@ class MainWindow(QWidget):
         self.settings.save()
         self.view.set_font_size(size)
 
-    def _restyle(self, widget: QWidget) -> None:
-        widget.style().unpolish(widget)
-        widget.style().polish(widget)
-        widget.update()
-
     # ------------------------------------------------------------------- chrome
     def _open_menu(self) -> None:
         menu = widgets.FadeMenu(self)
-        menu.set_animated(not self.settings.reduced_motion)
         menu.addAction("Speech models…", lambda: self._open_models())
-        export = widgets.FadeMenu(menu, "Export")
-        export.set_animated(not self.settings.reduced_motion)
+        export = widgets.FadeMenu(menu, "Export", slide=(-8, 0))
         export.addAction("Plain text (.txt)", lambda: self._export("txt"))
         export.addAction("Subtitles (.srt)", lambda: self._export("srt"))
         export.setEnabled(bool(self.view.full_text()))
@@ -796,8 +784,7 @@ class MainWindow(QWidget):
         menu.add_choice(
             "Reduce motion", self.settings.reduced_motion, self._set_reduced_motion
         )
-        appearance = widgets.FadeMenu(menu, "Appearance")
-        appearance.set_animated(not self.settings.reduced_motion)
+        appearance = widgets.FadeMenu(menu, "Appearance", slide=(-8, 0))
         for mode, label in theme.MODES:
             appearance.add_choice(
                 label,
@@ -810,6 +797,7 @@ class MainWindow(QWidget):
         menu.addAction("Open log", self._open_log)
         menu.addAction("Quit", self.close)
         menu.add_heading(f"Version {config.VERSION}")
+        self._menu_btn.set_active(True)
         menu.exec(
             self._menu_btn.mapToGlobal(
                 QPoint(
@@ -818,6 +806,7 @@ class MainWindow(QWidget):
                 )
             )
         )
+        self._menu_btn.set_active(False)
         menu.deleteLater()
 
     # -------------------------------------------------------------- appearance
@@ -831,6 +820,8 @@ class MainWindow(QWidget):
             self._apply_theme()
 
     def _apply_theme(self) -> None:
+        # Dissolve from one palette to the other instead of flipping.
+        widgets.Veil.over(self._shell, ms=320)
         theme.apply(QApplication.instance(), self.settings.theme)
         self.view.refresh_theme()
         if self._search.isVisible():
@@ -893,21 +884,15 @@ class MainWindow(QWidget):
         self.settings.save()
 
     def _apply_motion(self) -> None:
-        animated = not self.settings.reduced_motion
-        self.view.set_animated(animated)
-        self._toast.set_animated(animated)
-        self._banner.set_animated(animated)
-        self._model_select.set_animated(animated)
-        self._device_select.set_animated(animated)
-        self._language_select.set_animated(animated)
-        self._start_btn.set_animated(animated)
+        motion.set_enabled(not self.settings.reduced_motion)
+        self.view.set_animated(not self.settings.reduced_motion)
 
     def _set_reduced_motion(self, enabled: bool) -> None:
         self.settings.reduced_motion = bool(enabled)
         self.settings.save()
         self._apply_motion()
         if enabled:
-            self.setWindowOpacity(1.0)
+            self._motion.settle()
 
     # --------------------------------------------------------------------- tray
     def _build_tray(self) -> None:
@@ -917,7 +902,6 @@ class MainWindow(QWidget):
         icon = QIcon(str(icon_path)) if icon_path.exists() else self.windowIcon()
         self._tray = QSystemTrayIcon(icon, self)
         menu = widgets.FadeMenu()
-        menu.set_animated(not self.settings.reduced_motion)
         self._tray_toggle = menu.addAction("Start listening", self._toggle)
         menu.addAction("Show Vox", self._show_window)
         self._tray_mini = menu.addAction("Mini overlay")
@@ -956,7 +940,7 @@ class MainWindow(QWidget):
             self._mini.raise_()
             self._update_mini()
         elif self._mini is not None:
-            self._mini.hide()
+            self._mini.dismiss()
         self.settings.mini_overlay = bool(enabled)
         self.settings.save()
         if hasattr(self, "_tray_mini"):
@@ -997,47 +981,24 @@ class MainWindow(QWidget):
 
     # ------------------------------------------------------------------- search
     def _toggle_search(self) -> None:
-        if self._search.isVisible():
+        if self._search_open.target > 0.0:
             self._close_search()
         else:
             self._open_search()
 
     def _open_search(self) -> None:
         self._search.show()
-        if self.settings.reduced_motion:
-            self._search_holder.setMaximumHeight(self._search.HEIGHT)
-        else:
-            if self._search_anim is not None:
-                self._search_anim.stop()
-            animation = QPropertyAnimation(
-                self._search_holder, b"maximumHeight", self
-            )
-            animation.setDuration(170)
-            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-            animation.setStartValue(self._search_holder.maximumHeight())
-            animation.setEndValue(self._search.HEIGHT)
-            self._search_anim = animation
-            animation.start()
+        self._search_btn.set_active(True)
+        self._search_open.to(1.0, 220)
         self._search.open()
         if self._search.edit.text():
             self._search_text(self._search.edit.text())
 
     def _close_search(self) -> None:
         self._clear_search()
-        if self.settings.reduced_motion:
-            self._search.hide()
-            self._search_holder.setMaximumHeight(0)
-            return
-        if self._search_anim is not None:
-            self._search_anim.stop()
-        animation = QPropertyAnimation(self._search_holder, b"maximumHeight", self)
-        animation.setDuration(150)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        animation.setStartValue(self._search_holder.maximumHeight())
-        animation.setEndValue(0)
-        animation.finished.connect(self._search.hide)
-        self._search_anim = animation
-        animation.start()
+        self._search_btn.set_active(False)
+        self._search_open.to(0.0, done=self._search.hide)
+        self.view.setFocus()
 
     def _search_text(self, text: str) -> None:
         self._search_matches = []
@@ -1086,11 +1047,7 @@ class MainWindow(QWidget):
         self._show_match()
 
     def _show_match(self) -> None:
-        # Move the caret without selecting, so the highlight stays readable.
-        cursor = QTextCursor(self._search_matches[self._search_index])
-        cursor.setPosition(cursor.selectionStart())
-        self.view.setTextCursor(cursor)
-        self.view.ensureCursorVisible()
+        self.view.scroll_to(self._search_matches[self._search_index])
 
     def _clear_search(self) -> None:
         self._search_matches = []
@@ -1172,7 +1129,9 @@ class MainWindow(QWidget):
         self._undo_snapshot = None
         if hasattr(self, "_undo_timer"):
             self._undo_timer.stop()
+        widgets.Veil.over(self.view)
         self.view.restore(blocks, partial)
+        self.view.flash_block(len(blocks) - 1)
         self._toast.show_message("Transcript restored")
 
     # ------------------------------------------------------------------ errors
@@ -1192,58 +1151,34 @@ class MainWindow(QWidget):
 
     # ------------------------------------------------------------------- motion
     def _set_empty_visible(self, visible: bool) -> None:
-        if not hasattr(self, "_empty"):
+        if visible == (not self._empty.isHidden()):
             return
-        if self.settings.reduced_motion:
-            self._empty_effect.setOpacity(1.0 if visible else 0.0)
-            self._empty.setVisible(visible)
-            if visible:
-                self._empty.raise_()
-            return
-        if not visible:
-            # Never let the empty state sit on top of live text.
-            if hasattr(self, "_empty_animation"):
-                self._empty_animation.stop()
-            self._empty_effect.setOpacity(0.0)
-            self._empty.hide()
-            return
-        if self._empty.isVisible() and self._empty_effect.opacity() > 0.99:
-            return
-        if hasattr(self, "_empty_animation"):
-            self._empty_animation.stop()
-        self._empty.show()
-        self._empty.raise_()
-        start = self._empty_effect.opacity()
-        target = 1.0 if visible else 0.0
-        if abs(start - target) < 0.01 and self._empty.isVisible():
-            return
-        animation = QPropertyAnimation(self._empty_effect, b"opacity", self)
-        animation.setDuration(180)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        animation.setStartValue(start)
-        animation.setEndValue(target)
-        if not visible:
-            animation.finished.connect(self._empty.hide)
-        self._empty_animation = animation
-        animation.start()
+        # Hide at once: the empty state must never sit on top of live text.
+        self._empty.setVisible(visible)
+        if visible:
+            self._empty.raise_()
+            # Wait for the cleared text to drift off first.
+            self._enter_empty(160)
+
+    def _enter_empty(self, delay: int = 0) -> None:
+        for index, label in enumerate((self._empty_title, self._empty_sub, self._hint)):
+            label.enter(delay + index * 70)
+
+    def settle(self) -> None:
+        """Finish the entrance at once, e.g. when a drag begins."""
+        self._motion.settle()
 
     # ------------------------------------------------------------------ window
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         widgets.native_frame(self)
+        widgets.join_native_animations(self)
         if not self._shown_once:
             self._shown_once = True
             self.view.setFocus()
-            if not self.settings.reduced_motion:
-                self.setWindowOpacity(0.0)
-                animation = QPropertyAnimation(self, b"windowOpacity", self)
-                animation.setDuration(200)
-                animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-                animation.setStartValue(0.0)
-                animation.setEndValue(1.0)
-                animation.finished.connect(lambda: self.setWindowOpacity(1.0))
-                self._window_anim = animation
-                animation.start()
+            self._motion.enter(320)
+            if self._empty.isVisible():
+                self._enter_empty(140)
         if self._hotkey is None:
             try:
                 from app.hotkey import GlobalHotkey
@@ -1253,6 +1188,11 @@ class MainWindow(QWidget):
             except Exception as exc:
                 log("Global hotkey unavailable", exc)
                 self._hotkey = None
+
+    def nativeEvent(self, kind, message):  # noqa: N802
+        if kind == b"windows_generic_MSG" and widgets.frame_message(int(message)):
+            return True, 0
+        return False, 0
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -1264,12 +1204,13 @@ class MainWindow(QWidget):
             super().closeEvent(event)
             return
         self._closing = True
+        self._motion.settle()
         try:
             self._running = False
             self._stop_session(keep_status=True, worker_timeout=2.5)
             self._save_geometry()
             if self._mini is not None:
-                self._mini.hide()
+                self._mini.dismiss()
             if self._tray is not None:
                 self._tray.hide()
             if self._hotkey is not None:
@@ -1277,18 +1218,11 @@ class MainWindow(QWidget):
         except Exception as exc:
             log("Shutdown failed", exc)
 
-        if self.settings.reduced_motion or not self.isVisible():
+        if not motion.enabled() or not self.isVisible() or self.isMinimized():
             super().closeEvent(event)
             return
         event.ignore()
-        animation = QPropertyAnimation(self, b"windowOpacity", self)
-        animation.setDuration(150)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        animation.setStartValue(self.windowOpacity())
-        animation.setEndValue(0.0)
-        animation.finished.connect(self.close)
-        self._window_anim = animation
-        animation.start()
+        self._motion.leave(self.close, 170)
 
 
 def _friendly_error(message: str) -> str:

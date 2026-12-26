@@ -17,9 +17,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
-    QFontMetrics,
     QDesktopServices,
-    QFont,
     QIcon,
     QKeySequence,
     QShortcut,
@@ -31,7 +29,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QGraphicsOpacityEffect,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -62,7 +59,7 @@ class TitleBar(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(52)
+        self.setFixedHeight(48)
         self._drag_offset = None
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
@@ -107,11 +104,9 @@ class MainWindow(QWidget):
         self._mini: widgets.MiniOverlay | None = None
         self._tray: QSystemTrayIcon | None = None
         self._hotkey = None
-        self._ui_running = False
         self._closing = False
         self._shown_once = False
         self._window_anim = None
-        self._button_anims: dict = {}
         self._search_anim = None
         self._last_whisper_model = (
             self.settings.model
@@ -136,9 +131,7 @@ class MainWindow(QWidget):
 
         self.setWindowTitle(config.APP_TITLE)
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setMinimumSize(880, 560)
-        self.resize(1000, 720)
         self._last_word_count = -1
         self._last_is_empty: bool | None = None
 
@@ -154,9 +147,7 @@ class MainWindow(QWidget):
         self._update_stats()
         self._watchdog.start()
         self._build_tray()
-        app = QApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
+        QApplication.styleHints().colorSchemeChanged.connect(self._on_system_theme)
 
     # ------------------------------------------------------------------ layout
     def _build(self) -> None:
@@ -170,18 +161,67 @@ class MainWindow(QWidget):
         column = QVBoxLayout(self._shell)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
-
         column.addWidget(self._build_titlebar())
-        column.addWidget(self._hairline())
 
-        content = QWidget()
-        body = QVBoxLayout(content)
-        body.setContentsMargins(22, 16, 22, 18)
-        body.setSpacing(0)
-        body.addWidget(self._build_toolbar())
-        body.addSpacing(20)
-        body.addWidget(self._build_section_row())
-        body.addSpacing(10)
+        inset = QHBoxLayout()
+        inset.setContentsMargins(8, 0, 8, 0)
+        inset.addWidget(self._build_sheet())
+        column.addLayout(inset, 1)
+        column.addWidget(self._build_controls())
+
+        self._grip = QSizeGrip(self._shell)
+        self._grip.setFixedSize(14, 14)
+        self._toast = widgets.Toast(self._shell)
+        self._toast.set_anchor(self.view)
+
+    def _build_titlebar(self) -> QWidget:
+        bar = TitleBar()
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(18, 0, 8, 0)
+        layout.setSpacing(2)
+
+        wordmark = QLabel(config.APP_NAME)
+        wordmark.setObjectName("wordmark")
+        self._words_label = QLabel("")
+        self._words_label.setObjectName("words")
+        layout.addWidget(widgets.Mark(14))
+        layout.addSpacing(7)
+        layout.addWidget(wordmark)
+        layout.addSpacing(10)
+        layout.addWidget(self._words_label)
+        layout.addStretch(1)
+
+        self._search_btn = widgets.IconButton("search", "Find in transcript (Ctrl+F)")
+        self._search_btn.clicked.connect(self._toggle_search)
+        self._copy_btn = widgets.IconButton(
+            "copy", "Copy transcript or selection (Ctrl+Shift+C)"
+        )
+        self._copy_btn.clicked.connect(self._copy)
+        self._clear_btn = widgets.IconButton("trash", "Clear transcript (Ctrl+K)")
+        self._clear_btn.clicked.connect(self._clear)
+        self._menu_btn = widgets.IconButton("more", "More")
+        self._menu_btn.clicked.connect(self._open_menu)
+        for button in (self._search_btn, self._copy_btn, self._clear_btn, self._menu_btn):
+            layout.addWidget(button)
+        layout.addSpacing(18)
+
+        minimize = widgets.IconButton("min", "Minimise", (40, 32))
+        minimize.clicked.connect(self.showMinimized)
+        self._max_btn = widgets.IconButton("max", "Maximise", (40, 32))
+        self._max_btn.clicked.connect(self._toggle_max)
+        close = widgets.IconButton("close", "Close", (40, 32))
+        close.clicked.connect(self.close)
+        for button in (minimize, self._max_btn, close):
+            layout.addWidget(button)
+        return bar
+
+    def _build_sheet(self) -> QWidget:
+        sheet = QFrame()
+        sheet.setObjectName("sheet")
+        layout = QVBoxLayout(sheet)
+        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setSpacing(0)
+
         self._search_holder = QWidget()
         self._search_holder.setMinimumHeight(0)
         self._search_holder.setMaximumHeight(0)
@@ -193,267 +233,96 @@ class MainWindow(QWidget):
         self._search.previous_requested.connect(lambda: self._search_step(-1))
         self._search.closed.connect(self._close_search)
         holder_layout.addWidget(self._search)
-        body.addWidget(self._search_holder)
-        body.addWidget(self._build_card(), 1)
-        self._banner = widgets.Banner(content)
-        self._banner.retry_requested.connect(self._banner_retry)
-        self._banner.details_requested.connect(self._open_log)
-        body.addWidget(self._banner)
-        body.addWidget(self._build_footer())
-        column.addWidget(content, 1)
-
-        self._grip = QSizeGrip(self._shell)
-        self._grip.setFixedSize(16, 16)
-        self._toast = widgets.Toast(self._shell)
-
-    def _hairline(self) -> QFrame:
-        line = QFrame()
-        line.setObjectName("hairline")
-        line.setFixedHeight(1)
-        return line
-
-    def _build_titlebar(self) -> QWidget:
-        bar = TitleBar()
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(22, 0, 14, 0)
-        layout.setSpacing(9)
-
-        layout.addWidget(widgets.Mark(18))
-        wordmark = QLabel("VOX")
-        wordmark.setObjectName("wordmark")
-        font = widgets.ui_font(14, QFont.Weight.DemiBold)
-        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.4)
-        wordmark.setFont(font)
-        layout.addWidget(wordmark)
-        version = QLabel(
-            f"v{config.VERSION}" + (f" · {config.BUILD}" if config.BUILD else "")
-        )
-        version.setObjectName("version")
-        layout.addWidget(version)
-        layout.addStretch(1)
-
-        menu = widgets.ChromeButton("menu", tooltip="Menu")
-        self._menu_btn = menu
-        menu.clicked.connect(self._open_menu)
-
-        self._max_btn = widgets.ChromeButton("max", tooltip="Maximise")
-        self._max_btn.clicked.connect(self._toggle_max)
-
-        minimize = widgets.ChromeButton("min", tooltip="Minimise")
-        minimize.clicked.connect(self.showMinimized)
-
-        close = widgets.ChromeButton("close", tooltip="Close")
-        close.clicked.connect(self.close)
-
-        layout.addWidget(menu)
-        layout.addWidget(self._max_btn)
-        layout.addWidget(minimize)
-        layout.addWidget(close)
-        return bar
-
-    def _build_toolbar(self) -> QWidget:
-        bar = QWidget()
-        bar.setFixedHeight(36)
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
-
-        self._dot = widgets.StatusDot()
-        self._status = QLabel("Idle")
-        self._status.setObjectName("status")
-        self._status.setMinimumWidth(56)
-        self._status.setMaximumWidth(150)
-        self._meter = widgets.LevelMeter()
-
-        layout.addWidget(self._dot, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self._status)
-        layout.addSpacing(2)
-        layout.addWidget(self._meter)
-        layout.addStretch(1)
-
-        self._refresh_btn = widgets.RefreshButton()
-        self._refresh_btn.setToolTip("Refresh output devices")
-        self._refresh_btn.setAccessibleName("Refresh output devices")
-        self._refresh_btn.clicked.connect(self.refresh_devices)
-
-        self._device_select = widgets.Select()
-        self._device_select.setFixedWidth(210)
-        self._device_select.setFixedHeight(34)
-        self._device_select.setToolTip("System output to listen to")
-        self._device_select.currentIndexChanged.connect(self._on_device_changed)
-
-        self._model_select = widgets.ModelPicker()
-        self._model_select.setFixedWidth(124)
-        self._model_select.setToolTip(
-            "Speech model. Shenava is Persian-only and selected automatically "
-            "when you choose فارسی. Whisper handles all other languages."
-        )
-        self._model_select.currentIndexChanged.connect(self._on_model_changed)
-
-        self._language_select = widgets.Select()
-        self._language_select.setFixedWidth(118)
-        self._language_select.setFixedHeight(34)
-        self._language_select.setToolTip(
-            "Spoken language. Auto detects it from the audio.\n"
-            "Choosing فارسی switches to the Shenava Persian model."
-        )
-        for code, label, hint in config.LANGUAGES:
-            self._language_select.addItem(label, code)
-            index = self._language_select.count() - 1
-            self._language_select.setItemData(
-                index, hint, Qt.ItemDataRole.ToolTipRole
-            )
-        self._language_select.currentIndexChanged.connect(self._on_language_changed)
-
-        layout.addWidget(self._refresh_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self._device_select, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self._model_select, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self._language_select, 0, Qt.AlignmentFlag.AlignVCenter)
-        return bar
-
-    def _build_section_row(self) -> QWidget:
-        row = QWidget()
-        row.setFixedHeight(18)
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-
-        label = QLabel("LIVE TRANSCRIPT")
-        label.setObjectName("sectionLabel")
-        label_font = widgets.ui_font(10, QFont.Weight.DemiBold)
-        label_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
-        label.setFont(label_font)
-
-        self._clock_label = QLabel("00:00")
-        self._clock_label.setObjectName("stat")
-        self._clock_label.setFixedWidth(46)
-        self._clock_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
-        self._words_label = QLabel("0 words")
-        self._words_label.setObjectName("stat")
-        self._words_label.setMinimumWidth(74)
-        self._words_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
-
-        layout.addWidget(label)
-        layout.addStretch(1)
-        layout.addWidget(self._clock_label)
-        layout.addWidget(self._words_label)
-        return row
-
-    def _build_card(self) -> QWidget:
-        card = widgets.CardFrame()
-        self._card = card
-
-        grid = QGridLayout(card)
-        grid.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._search_holder)
 
         self.view = widgets.TranscriptView()
-        grid.addWidget(self.view, 0, 0)
+        self.view.set_placeholder(self._build_empty())
+        layout.addWidget(self.view, 1)
 
+        self._banner = widgets.Banner(sheet)
+        self._banner.retry_requested.connect(self._banner_retry)
+        self._banner.details_requested.connect(self._open_log)
+        layout.addWidget(self._banner)
+        return sheet
+
+    def _build_empty(self) -> QWidget:
+        """Opening copy, set exactly where the first words will appear."""
         self._empty = QWidget()
         self._empty.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._empty_effect = QGraphicsOpacityEffect(self._empty)
         self._empty_effect.setOpacity(1.0)
         self._empty.setGraphicsEffect(self._empty_effect)
-        empty_layout = QVBoxLayout(self._empty)
-        empty_layout.setContentsMargins(24, 24, 24, 24)
-        empty_layout.setSpacing(0)
-        empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        badge = QFrame()
-        badge.setObjectName("emptyBadge")
-        badge.setFixedSize(74, 74)
-        badge_layout = QVBoxLayout(badge)
-        badge_layout.setContentsMargins(0, 0, 0, 0)
-        badge_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._empty_mark = widgets.Mark(32, animated=False, interval=95)
-        badge_layout.addWidget(self._empty_mark, 0, Qt.AlignmentFlag.AlignCenter)
+        self._empty_title = QLabel("")
+        self._empty_title.setObjectName("emptyTitle")
+        self._empty_sub = QLabel("")
+        self._empty_sub.setObjectName("emptySub")
+        self._empty_sub.setWordWrap(True)
+        self._hint = QLabel("")
+        self._hint.setObjectName("emptyHint")
+        self._hint.setWordWrap(True)
 
-        empty_title = QLabel("Ready when you are")
-        empty_title.setObjectName("emptyTitle")
-        empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._empty_title = empty_title
+        layout = QVBoxLayout(self._empty)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._empty_title)
+        layout.addSpacing(8)
+        layout.addWidget(self._empty_sub)
+        layout.addSpacing(20)
+        layout.addWidget(self._hint)
+        layout.addStretch(1)
+        return self._empty
 
-        empty_sub = QLabel("Start listening, then play anything on this PC.")
-        empty_sub.setObjectName("emptySub")
-        empty_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_sub.setWordWrap(True)
-        empty_sub.setMaximumWidth(430)
-        self._empty_sub = empty_sub
+    def _build_controls(self) -> QWidget:
+        bar = QWidget()
+        bar.setFixedHeight(60)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(10, 0, 14, 0)
+        layout.setSpacing(2)
 
-        key_row = QHBoxLayout()
-        key_row.setContentsMargins(0, 0, 0, 0)
-        key_row.setSpacing(6)
-        key_ctrl = QLabel("Ctrl")
-        key_ctrl.setObjectName("keycap")
-        key_ctrl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        key_ctrl.setFixedHeight(24)
-        key_plus = QLabel("+")
-        key_plus.setObjectName("keyPlus")
-        key_plus.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        key_space = QLabel("Space")
-        key_space.setObjectName("keycap")
-        key_space.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        key_space.setFixedHeight(24)
-        key_hint = QLabel("toggle listening")
-        key_hint.setObjectName("keyHint")
-        key_row.addStretch(1)
-        key_row.addWidget(key_ctrl)
-        key_row.addWidget(key_plus)
-        key_row.addWidget(key_space)
-        key_row.addSpacing(4)
-        key_row.addWidget(key_hint)
-        key_row.addStretch(1)
+        self._device_select = widgets.MenuSelect("Source", 170)
+        self._device_select.about_to_open.connect(self.refresh_devices)
+        self._device_select.currentIndexChanged.connect(self._on_device_changed)
 
-        empty_layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addSpacing(16)
-        empty_layout.addWidget(empty_title)
-        empty_layout.addSpacing(7)
-        empty_layout.addWidget(empty_sub, 0, Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addSpacing(18)
-        empty_layout.addLayout(key_row)
-        grid.addWidget(self._empty, 0, 0, Qt.AlignmentFlag.AlignCenter)
-        return card
+        self._model_select = widgets.MenuSelect("Model")
+        for group_key, group_label in config.MODEL_GROUPS:
+            self._model_select.add_heading(group_label)
+            for key, label in config.MODELS:
+                if config.MODEL_GROUP.get(key, "whisper") == group_key:
+                    self._model_select.addItem(label, key)
+        self._model_select.currentIndexChanged.connect(self._on_model_changed)
 
-    def _build_footer(self) -> QWidget:
-        foot = QWidget()
-        foot.setFixedHeight(60)
-        layout = QHBoxLayout(foot)
-        layout.setContentsMargins(0, 14, 0, 0)
-        layout.setSpacing(10)
+        self._language_select = widgets.MenuSelect("Language")
+        for code, label, hint in config.LANGUAGES:
+            self._language_select.addItem(label, code, hint)
+        self._language_select.currentIndexChanged.connect(self._on_language_changed)
 
-        self._hint = QLabel("Audio is processed on this device and never uploaded.")
-        self._hint.setObjectName("hint")
+        for select in (self._device_select, self._model_select, self._language_select):
+            layout.addWidget(select)
+        layout.addSpacing(12)
+        layout.addStretch(1)
 
-        self._copy_btn = QPushButton("Copy")
-        self._copy_btn.setObjectName("ghost")
-        self._copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._copy_btn.setFixedHeight(38)
-        self._copy_btn.setToolTip("Copy transcript or selection (Ctrl+Shift+C)")
-        self._copy_btn.clicked.connect(self._copy)
-
-        self._clear_btn = QPushButton("Clear")
-        self._clear_btn.setObjectName("ghost")
-        self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._clear_btn.setFixedHeight(38)
-        self._clear_btn.setToolTip("Clear transcript (Ctrl+K, Ctrl+Z to undo)")
-        self._clear_btn.clicked.connect(self._clear)
-
+        self._status = QLabel("")
+        self._status.setObjectName("status")
+        self._meter = widgets.LevelMeter()
+        self._clock_label = QLabel("00:00")
+        self._clock_label.setObjectName("clock")
+        self._clock_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._clock_label.setMinimumWidth(42)
+        self._clock_label.hide()
         self._start_btn = widgets.StartButton("Start listening")
-        self._start_btn.setFixedHeight(42)
-        self._start_btn.setFixedWidth(158)
         self._start_btn.setToolTip("Start or stop listening (Ctrl+Space)")
         self._start_btn.clicked.connect(self._toggle)
 
-        layout.addWidget(self._hint)
-        layout.addStretch(1)
-        layout.addWidget(self._copy_btn)
-        layout.addWidget(self._clear_btn)
+        layout.addWidget(self._status)
+        layout.addWidget(self._meter)
+        layout.addSpacing(6)
+        layout.addWidget(self._clock_label)
+        layout.addSpacing(14)
         layout.addWidget(self._start_btn)
-        return foot
+        return bar
 
     def _wire_shortcuts(self) -> None:
         self._shortcut("Ctrl+Space", self._toggle)
@@ -495,15 +364,10 @@ class MainWindow(QWidget):
 
         self._device_select.blockSignals(True)
         self._device_select.clear()
-        metrics = QFontMetrics(self._device_select.font())
-        width = max(90, self._device_select.width() - 34)
         for device in self._devices:
-            label = metrics.elidedText(device.name, Qt.TextElideMode.ElideRight, width)
-            self._device_select.addItem(label, device.id)
-            index = self._device_select.count() - 1
-            self._device_select.setItemData(index, device.name, Qt.ItemDataRole.ToolTipRole)
+            self._device_select.addItem(device.name, device.id)
         if not self._devices:
-            self._device_select.addItem("No output device found", None)
+            self._device_select.addItem("None found", None)
         match = self._device_select.findData(previous) if previous else -1
         self._device_select.setCurrentIndex(match if match >= 0 else 0)
         self._device_select.blockSignals(False)
@@ -512,10 +376,10 @@ class MainWindow(QWidget):
         if not self._devices:
             if self._state == "idle":
                 self._set_state("error", "No output device found")
-            self._hint.setText("Play something once so Windows activates the output, then refresh.")
+            self._hint.setText("Play something once so Windows activates the output, then open Source again.")
         elif self._state == "error":
             self._set_state("idle")
-            self._hint.setText("Audio is processed on this device and never uploaded.")
+            self._update_idle_hint()
 
     def _on_device_changed(self, _index: int) -> None:
         device_id = self._device_select.currentData()
@@ -579,18 +443,16 @@ class MainWindow(QWidget):
     def _update_idle_hint(self) -> None:
         if self._model_select.currentData() == "shenava-koochik":
             self._hint.setText(
-                "Shenava Koochik — Persian ASR, 460 MB, runs offline."
+                "Shenava Koochik transcribes Persian only. Choose another language to use Whisper."
             )
             return
         weak = self._model_select.currentData() in ("tiny", "base", "small")
         if self.settings.language == "fa" and weak:
             self._hint.setText(
-                "Persian: Turbo or Large v3 is recommended for accuracy."
+                "For Persian, Shenava, Turbo or Large v3 will be more accurate than this model."
             )
         else:
-            self._hint.setText(
-                "Audio is processed on this device and never uploaded."
-            )
+            self._hint.setText("Audio is processed on this PC and never uploaded.")
 
     # ----------------------------------------------------------------- session
     def _toggle(self) -> None:
@@ -715,32 +577,21 @@ class MainWindow(QWidget):
 
     def _set_running_ui(self, running: bool) -> None:
         """Single source of truth for the listening/stopped controls."""
-        changed = running != getattr(self, "_ui_running", False)
-        self._ui_running = running
-
-        self._start_btn.setText("Stop listening" if running else "Start listening")
-        self._start_btn.setProperty("state", "stop" if running else "idle")
-        self._start_btn.set_listening(running, animated=not self.settings.reduced_motion)
+        self._start_btn.setText("Stop" if running else "Start listening")
+        self._start_btn.set_listening(running)
         self._start_btn.setEnabled(bool(self._devices))
 
         self._device_select.setEnabled(not running)
         self._model_select.setEnabled(not running)
         self._language_select.setEnabled(not running)
-        self._refresh_btn.setEnabled(not running)
         self._meter.set_active(running)
-
-        animated = not self.settings.reduced_motion
-        self._dot.set_pulsing(running, animated=animated)
-        self._card.set_live(running, animated=animated)
         if hasattr(self, "_tray_toggle"):
             self._tray_toggle.setText(
                 "Stop listening" if running else "Start listening"
             )
-        if changed:
-            self._pulse_button()
 
         if running:
-            self._hint.setText("Listening to system audio — pause to close a segment.")
+            self._clock_label.show()
             self._clock.start()
         else:
             self._clock.stop()
@@ -816,33 +667,33 @@ class MainWindow(QWidget):
     # ------------------------------------------------------------------ states
     def _set_state(self, state: str, message: str = "") -> None:
         self._state = state
+        self._status.setToolTip(message)
         if state == "idle":
-            self._dot.set_color(theme.FAINT)
-            self._status.setText("Idle")
-            self._status.setStyleSheet(f"color:{theme.TEXT_DIM};")
-            self._status.setToolTip("")
-            self._set_empty_copy("Ready when you are", "Start listening, then play anything on this PC.")
-        elif state == "starting":
-            self._dot.set_color(theme.WARN)
-            self._status.setText(_elide(message or "Starting", 22))
-            self._status.setStyleSheet(f"color:{theme.TEXT_DIM};")
-            self._status.setToolTip(message)
-            self._set_empty_copy("Getting ready", "Loading the speech model — this can take a moment.")
-        elif state == "listening":
-            self._dot.set_color(theme.ACCENT)
-            self._status.setText("Listening")
-            self._status.setStyleSheet(f"color:{theme.TEXT};")
-            self._status.setToolTip("Capturing system audio")
-            self._set_empty_copy("Listening", "Play anything on this PC — words appear as they are spoken.")
-        elif state == "error":
-            self._dot.set_color(theme.DANGER)
-            self._status.setText(_elide(message or "Error", 22))
-            self._status.setStyleSheet(f"color:{theme.DANGER};")
-            self._status.setToolTip(message)
+            self._set_status("")
             self._set_empty_copy(
-                "Something needs attention",
-                "Check the message below — the log has the full details.",
+                "Ready to listen",
+                "Press Start or Ctrl+Space, then play anything on this PC. "
+                "The words will appear here.",
             )
+        elif state == "starting":
+            self._set_status(_elide(message or "Starting", 26))
+            self._set_empty_copy(
+                "Loading the speech model", "This can take a moment the first time."
+            )
+        elif state == "listening":
+            self._set_status("")
+            self._set_empty_copy("Listening", "Play anything on this PC.")
+        elif state == "error":
+            self._set_status(_elide(message or "Something went wrong", 26), strong=True)
+            self._set_empty_copy(
+                "Vox could not listen",
+                message or "Open the log from the More menu for details.",
+            )
+
+    def _set_status(self, text: str, strong: bool = False) -> None:
+        self._status.setText(text)
+        self._status.setProperty("strong", "true" if strong else "false")
+        self._restyle(self._status)
 
     def _set_empty_copy(self, title: str, subtitle: str) -> None:
         self._empty_title.setText(title)
@@ -866,7 +717,9 @@ class MainWindow(QWidget):
             return
         self._last_word_count = words
         self._last_is_empty = empty
-        self._words_label.setText(f"{words:,} " + ("word" if words == 1 else "words"))
+        self._words_label.setText(
+            f"{words:,} " + ("word" if words == 1 else "words") if words else ""
+        )
         self._set_empty_visible(empty)
         has_text = words > 0
         self._copy_btn.setEnabled(has_text)
@@ -903,7 +756,9 @@ class MainWindow(QWidget):
         self._undo_snapshot = None
 
     def _escape(self) -> None:
-        if self._running:
+        if self._search.isVisible():
+            self._close_search()
+        elif self._running:
             self._stop_session()
 
     def _bump_font(self, delta: int) -> None:
@@ -924,33 +779,66 @@ class MainWindow(QWidget):
         menu = widgets.FadeMenu(self)
         menu.set_animated(not self.settings.reduced_motion)
         menu.addAction("Speech models…", lambda: self._open_models())
-        act_search = menu.addAction("Search transcript", lambda: self._open_search())
-        act_search.setShortcut(QKeySequence("Ctrl+F"))
-        menu.addSeparator()
-        export = menu.addMenu("Export transcript")
+        export = widgets.FadeMenu(menu, "Export")
+        export.set_animated(not self.settings.reduced_motion)
         export.addAction("Plain text (.txt)", lambda: self._export("txt"))
         export.addAction("Subtitles (.srt)", lambda: self._export("srt"))
+        export.setEnabled(bool(self.view.full_text()))
+        menu.addMenu(export)
         menu.addSeparator()
 
-        top = menu.addAction("Always on top")
-        top.setCheckable(True)
-        top.setChecked(self.settings.always_on_top)
-        top.toggled.connect(self._set_always_on_top)
-
-        mini = menu.addAction("Mini overlay")
-        mini.setCheckable(True)
-        mini.setChecked(bool(self._mini and self._mini.isVisible()))
-        mini.toggled.connect(self._toggle_mini)
-
-        motion = menu.addAction("Reduce motion")
-        motion.setCheckable(True)
-        motion.setChecked(self.settings.reduced_motion)
-        motion.toggled.connect(self._set_reduced_motion)
+        menu.add_choice("Always on top", self.settings.always_on_top, self._set_always_on_top)
+        menu.add_choice(
+            "Mini overlay",
+            bool(self._mini and self._mini.isVisible()),
+            self._toggle_mini,
+        )
+        menu.add_choice(
+            "Reduce motion", self.settings.reduced_motion, self._set_reduced_motion
+        )
+        appearance = widgets.FadeMenu(menu, "Appearance")
+        appearance.set_animated(not self.settings.reduced_motion)
+        for mode, label in theme.MODES:
+            appearance.add_choice(
+                label,
+                self.settings.theme == mode,
+                lambda _checked=False, m=mode: self._set_theme(m),
+            )
+        menu.addMenu(appearance)
 
         menu.addSeparator()
         menu.addAction("Open log", self._open_log)
         menu.addAction("Quit", self.close)
-        menu.exec(self._menu_btn.mapToGlobal(QPoint(0, self._menu_btn.height())))
+        menu.add_heading(f"Version {config.VERSION}")
+        menu.exec(
+            self._menu_btn.mapToGlobal(
+                QPoint(
+                    self._menu_btn.width() - menu.sizeHint().width(),
+                    self._menu_btn.height() + 4,
+                )
+            )
+        )
+        menu.deleteLater()
+
+    # -------------------------------------------------------------- appearance
+    def _set_theme(self, mode: str) -> None:
+        self.settings.theme = mode
+        self.settings.save()
+        self._apply_theme()
+
+    def _on_system_theme(self, _scheme) -> None:
+        if self.settings.theme == "system":
+            self._apply_theme()
+
+    def _apply_theme(self) -> None:
+        theme.apply(QApplication.instance(), self.settings.theme)
+        self.view.refresh_theme()
+        if self._search.isVisible():
+            # Restoring the text drops the old highlights; find them again.
+            self._search_text(self._search.edit.text())
+        widgets.native_frame(self)
+        if self._mini is not None and self._mini.isVisible():
+            widgets.native_frame(self._mini)
 
     def _toggle_max(self) -> None:
         if self.isMaximized():
@@ -963,9 +851,7 @@ class MainWindow(QWidget):
         if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "_max_btn"):
             maximized = self.isMaximized()
             self._max_btn.set_kind("restore" if maximized else "max")
-            self._max_btn.setToolTip("Restore" if maximized else "Maximise")
-            self._shell.setProperty("maximized", "true" if maximized else "false")
-            self._restyle(self._shell)
+            self._max_btn.set_label("Restore" if maximized else "Maximise")
 
     def _set_always_on_top(self, enabled: bool) -> None:
         self.settings.always_on_top = bool(enabled)
@@ -977,8 +863,8 @@ class MainWindow(QWidget):
 
     def _restore_geometry(self) -> None:
         settings = self.settings
-        width = max(880, min(settings.window_w, 2400))
-        height = max(560, min(settings.window_h, 1600))
+        width = max(self.minimumWidth(), min(settings.window_w, 2400))
+        height = max(self.minimumHeight(), min(settings.window_h, 1600))
         self.resize(width, height)
         if settings.window_x >= 0 and settings.window_y >= 0:
             self.move(settings.window_x, settings.window_y)
@@ -1014,24 +900,14 @@ class MainWindow(QWidget):
         self._model_select.set_animated(animated)
         self._device_select.set_animated(animated)
         self._language_select.set_animated(animated)
-        self._refresh_btn.set_animated(animated)
         self._start_btn.set_animated(animated)
-        self._empty_mark.set_animated(animated)
-        if self._mini is not None:
-            self._mini.set_animated(animated)
 
     def _set_reduced_motion(self, enabled: bool) -> None:
         self.settings.reduced_motion = bool(enabled)
         self.settings.save()
         self._apply_motion()
-        self._dot.set_pulsing(self._running, animated=not enabled)
-        self._card.set_live(self._running, animated=not enabled)
         if enabled:
             self.setWindowOpacity(1.0)
-            for button in list(self._button_anims):
-                effect = button.graphicsEffect()
-                if isinstance(effect, QGraphicsOpacityEffect):
-                    effect.setOpacity(1.0)
 
     # --------------------------------------------------------------------- tray
     def _build_tray(self) -> None:
@@ -1074,10 +950,8 @@ class MainWindow(QWidget):
         if enabled:
             if self._mini is None:
                 self._mini = widgets.MiniOverlay()
-                self._mini.set_animated(not self.settings.reduced_motion)
                 self._mini.closed.connect(self._mini_closed)
                 self.view.changed.connect(self._update_mini)
-            self._mini.set_animated(not self.settings.reduced_motion)
             self._mini.show()
             self._mini.raise_()
             self._update_mini()
@@ -1098,7 +972,7 @@ class MainWindow(QWidget):
             return
         final = self.view.last_final_text()
         partial = self.view.partial_state()
-        self._mini.update_text(final[-240:], (partial[0] if partial else "")[-240:])
+        self._mini.update_text(final, partial[0] if partial else "")
 
     # ------------------------------------------------------------------- models
     def _open_models(self, auto_model: str | None = None, start_after: bool = False) -> None:
@@ -1122,10 +996,16 @@ class MainWindow(QWidget):
         self._begin_session(name, local, device)
 
     # ------------------------------------------------------------------- search
+    def _toggle_search(self) -> None:
+        if self._search.isVisible():
+            self._close_search()
+        else:
+            self._open_search()
+
     def _open_search(self) -> None:
         self._search.show()
         if self.settings.reduced_motion:
-            self._search_holder.setMaximumHeight(42)
+            self._search_holder.setMaximumHeight(self._search.HEIGHT)
         else:
             if self._search_anim is not None:
                 self._search_anim.stop()
@@ -1135,10 +1015,12 @@ class MainWindow(QWidget):
             animation.setDuration(170)
             animation.setEasingCurve(QEasingCurve.Type.OutCubic)
             animation.setStartValue(self._search_holder.maximumHeight())
-            animation.setEndValue(42)
+            animation.setEndValue(self._search.HEIGHT)
             self._search_anim = animation
             animation.start()
         self._search.open()
+        if self._search.edit.text():
+            self._search_text(self._search.edit.text())
 
     def _close_search(self) -> None:
         self._clear_search()
@@ -1175,8 +1057,7 @@ class MainWindow(QWidget):
         if self._search_matches:
             self._search_index = 0
             self._apply_search()
-            self.view.setTextCursor(self._search_matches[0])
-            self.view.ensureCursorVisible()
+            self._show_match()
         else:
             self._apply_search()
 
@@ -1187,10 +1068,9 @@ class MainWindow(QWidget):
             selection = QTextEdit.ExtraSelection()
             selection.cursor = cursor
             fmt = QTextCharFormat()
-            fmt.setBackground(
-                QColor("#6B5A24") if index == self._search_index else QColor("#3E371F")
-            )
-            fmt.setForeground(QColor(theme.TEXT))
+            active = index == self._search_index
+            fmt.setBackground(QColor(theme.SOLID if active else theme.SELECTION))
+            fmt.setForeground(QColor(theme.SOLID_INK if active else theme.TEXT))
             selection.format = fmt
             selections.append(selection)
         self.view.setExtraSelections(selections)
@@ -1203,7 +1083,13 @@ class MainWindow(QWidget):
             return
         self._search_index = (self._search_index + delta) % len(self._search_matches)
         self._apply_search()
-        self.view.setTextCursor(self._search_matches[self._search_index])
+        self._show_match()
+
+    def _show_match(self) -> None:
+        # Move the caret without selecting, so the highlight stays readable.
+        cursor = QTextCursor(self._search_matches[self._search_index])
+        cursor.setPosition(cursor.selectionStart())
+        self.view.setTextCursor(cursor)
         self.view.ensureCursorVisible()
 
     def _clear_search(self) -> None:
@@ -1305,56 +1191,6 @@ class MainWindow(QWidget):
             self._toast.show_message("No log yet")
 
     # ------------------------------------------------------------------- motion
-    def _button_effect(self, button: QPushButton) -> QGraphicsOpacityEffect:
-        effect = button.graphicsEffect()
-        if not isinstance(effect, QGraphicsOpacityEffect):
-            effect = QGraphicsOpacityEffect(button)
-            button.setGraphicsEffect(effect)
-        return effect
-
-    def _animate_button(self, button: QPushButton, target: float, duration: int) -> None:
-        if self.settings.reduced_motion:
-            return
-        effect = self._button_effect(button)
-        previous = self._button_anims.get(button)
-        if previous is not None:
-            previous.stop()
-        animation = QPropertyAnimation(effect, b"opacity", self)
-        animation.setDuration(duration)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        animation.setStartValue(effect.opacity())
-        animation.setEndValue(target)
-        self._button_anims[button] = animation
-        animation.start()
-
-    def _pulse_button(self) -> None:
-        if self.settings.reduced_motion:
-            return
-        effect = self._button_effect(self._start_btn)
-        previous = self._button_anims.get(self._start_btn)
-        if previous is not None:
-            previous.stop()
-        animation = QPropertyAnimation(effect, b"opacity", self)
-        animation.setDuration(240)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        animation.setKeyValueAt(0.0, effect.opacity())
-        animation.setKeyValueAt(0.45, 0.7)
-        animation.setKeyValueAt(1.0, 1.0)
-        self._button_anims[self._start_btn] = animation
-        animation.start()
-
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if (
-            isinstance(obj, QPushButton)
-            and not self.settings.reduced_motion
-            and obj.window() is self
-        ):
-            if event.type() == QEvent.Type.MouseButtonPress:
-                self._animate_button(obj, 0.8, 80)
-            elif event.type() == QEvent.Type.MouseButtonRelease:
-                self._animate_button(obj, 1.0, 180)
-        return super().eventFilter(obj, event)
-
     def _set_empty_visible(self, visible: bool) -> None:
         if not hasattr(self, "_empty"):
             return
@@ -1394,8 +1230,10 @@ class MainWindow(QWidget):
     # ------------------------------------------------------------------ window
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        widgets.native_frame(self)
         if not self._shown_once:
             self._shown_once = True
+            self.view.setFocus()
             if not self.settings.reduced_motion:
                 self.setWindowOpacity(0.0)
                 animation = QPropertyAnimation(self, b"windowOpacity", self)
@@ -1419,7 +1257,7 @@ class MainWindow(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if hasattr(self, "_grip"):
-            self._grip.move(self._shell.width() - 18, self._shell.height() - 18)
+            self._grip.move(self._shell.width() - 14, self._shell.height() - 14)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._closing:
@@ -1436,9 +1274,6 @@ class MainWindow(QWidget):
                 self._tray.hide()
             if self._hotkey is not None:
                 self._hotkey.unregister()
-            app = QApplication.instance()
-            if app is not None:
-                app.removeEventFilter(self)
         except Exception as exc:
             log("Shutdown failed", exc)
 

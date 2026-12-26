@@ -16,7 +16,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import config, models
+from app import config, models, widgets
+
+SUMMARY = {
+    "shenava-koochik": "Persian only. The best choice for Persian.",
+    "tiny": "Fastest, least accurate.",
+    "base": "Fast, for light use.",
+    "small": "Balanced speed and accuracy.",
+    "medium": "More accurate, needs a strong CPU.",
+    "large-v3-turbo": "Close to the best accuracy, and fast. Good for Persian.",
+    "large-v3": "Most accurate, GPU recommended. Good for Persian.",
+}
 
 
 class DownloadTask(QThread):
@@ -49,7 +59,7 @@ class DownloadTask(QThread):
             self.cancelled.emit(self.name)
 
 
-class ModelRow(QFrame):
+class ModelRow(QWidget):
     download = Signal(str)
     delete = Signal(str)
     cancel = Signal(str)
@@ -57,54 +67,42 @@ class ModelRow(QFrame):
     def __init__(self, name: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.name = name
-        self.setObjectName("modelRow")
         self._busy = False
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 12, 12)
-        layout.setSpacing(8)
-
-        top = QHBoxLayout()
-        top.setSpacing(8)
         title = QLabel(models.label(name))
         title.setObjectName("modelName")
+        summary = QLabel(SUMMARY.get(name, ""))
+        summary.setObjectName("modelMeta")
         self.meta = QLabel("")
         self.meta.setObjectName("modelMeta")
 
-        self.badge = QLabel(
-            "PERSIAN" if name == "shenava-koochik" else "BEST FOR PERSIAN"
-        )
-        self.badge.setObjectName("badge")
-        self.badge.setFixedHeight(18)
-        self.badge.setVisible(
-            name in ("shenava-koochik", "large-v3-turbo", "large-v3")
-        )
-
         self.action = QPushButton("Download")
-        self.action.setObjectName("modelAction")
-        self.action.setFixedHeight(30)
-        self.action.setCursor(Qt.CursorShape.PointingHandCursor)
         self.action.clicked.connect(self._on_action)
-
         self.remove = QPushButton("Delete")
-        self.remove.setObjectName("modelDelete")
-        self.remove.setFixedHeight(30)
-        self.remove.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.remove.setObjectName("quiet")
         self.remove.setToolTip("Delete the downloaded model files")
         self.remove.clicked.connect(lambda: self.delete.emit(self.name))
 
-        top.addWidget(title)
-        top.addWidget(self.badge)
-        top.addWidget(self.meta, 1)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(4)
+        self.progress.hide()
+
+        text = QVBoxLayout()
+        text.setSpacing(3)
+        text.addWidget(title)
+        text.addWidget(summary)
+
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addLayout(text, 1)
+        top.addWidget(self.meta)
         top.addWidget(self.remove)
         top.addWidget(self.action)
 
-        self.progress = QProgressBar()
-        self.progress.setObjectName("modelProgress")
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(6)
-        self.progress.hide()
-
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 13, 0, 13)
+        layout.setSpacing(10)
         layout.addLayout(top)
         layout.addWidget(self.progress)
         self.refresh()
@@ -112,33 +110,23 @@ class ModelRow(QFrame):
     def refresh(self) -> None:
         ready = models.is_ready(self.name)
         size = models.human_size(models.SIZES.get(self.name, 0))
+        self.action.setVisible(self._busy or not ready)
+        self.remove.setVisible(ready and not self._busy)
         if self._busy:
-            self.meta.setText(f"Downloading · {size}")
+            self.meta.setText(size)
             self.action.setText("Cancel")
             self.action.setToolTip("Cancel download")
-            self.remove.setVisible(False)
-            self.remove.setEnabled(False)
-        elif ready:
-            self.meta.setText(f"Downloaded · {size}")
-            self.action.setText("Re-download")
-            self.action.setToolTip("Download this model again")
-            self.remove.setVisible(True)
-            self.remove.setEnabled(True)
-            self.progress.hide()
+            return
+        self.progress.hide()
+        partial = 0 if ready else self._partial_size()
+        if partial:
+            self.meta.setText(f"{models.human_size(partial)} of {size}")
         else:
-            partial = self._partial_size()
-            self.meta.setText(
-                f"{size}" + (f" · {models.human_size(partial)} paused" if partial else " · not downloaded")
-            )
-            self.action.setText("Resume" if partial else "Download")
-            self.action.setToolTip(
-                "Resume the interrupted download"
-                if partial
-                else f"Download this model ({size})"
-            )
-            self.remove.setVisible(False)
-            self.remove.setEnabled(False)
-            self.progress.hide()
+            self.meta.setText(f"Installed, {size}" if ready else size)
+        self.action.setText("Resume" if partial else "Download")
+        self.action.setToolTip(
+            "Resume the interrupted download" if partial else f"Download this model ({size})"
+        )
 
     def _partial_size(self) -> int:
         folder = models.model_dir(self.name)
@@ -161,8 +149,8 @@ class ModelRow(QFrame):
         self.progress.setValue(percent)
         eta = (total - done) / speed if speed > 1 else 0
         self.meta.setText(
-            f"{models.human_size(done)} / {models.human_size(total)} · "
-            f"{models.human_size(speed)}/s · {int(eta)}s left"
+            f"{models.human_size(done)} of {models.human_size(total)}, "
+            f"{models.human_size(speed)}/s, {int(eta)} s left"
         )
 
 
@@ -173,24 +161,22 @@ class ModelDialog(QDialog):
 
     def __init__(self, parent: QWidget, auto_model: str | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Speech models")
+        self.setWindowTitle(config.APP_NAME)
         self.setModal(True)
-        self.resize(600, 560)
-        self.setObjectName("modelDialog")
+        self.resize(620, 610)
 
         self._rows: dict[str, ModelRow] = {}
         self._task: DownloadTask | None = None
         self._auto_model = auto_model
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(22, 20, 22, 18)
-        root.setSpacing(12)
+        root.setContentsMargins(28, 22, 28, 20)
+        root.setSpacing(6)
 
         title = QLabel("Speech models")
         title.setObjectName("dialogTitle")
         subtitle = QLabel(
-            "Downloaded once, then transcription runs fully offline. "
-            "You can resume an interrupted download."
+            "Downloaded once, then used offline. Interrupted downloads can resume."
         )
         subtitle.setObjectName("dialogSubtitle")
         subtitle.setWordWrap(True)
@@ -198,8 +184,13 @@ class ModelDialog(QDialog):
         holder = QWidget()
         rows = QVBoxLayout(holder)
         rows.setContentsMargins(0, 0, 0, 0)
-        rows.setSpacing(8)
+        rows.setSpacing(0)
         for name, _ in config.MODELS:
+            if self._rows:
+                line = QFrame()
+                line.setObjectName("separator")
+                line.setFixedHeight(1)
+                rows.addWidget(line)
             row = ModelRow(name)
             row.download.connect(self.start_download)
             row.cancel.connect(self.cancel_download)
@@ -212,20 +203,21 @@ class ModelDialog(QDialog):
         scroll.setObjectName("modelScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(holder)
 
         footer = QHBoxLayout()
         self._disk = QLabel("")
         self._disk.setObjectName("modelMeta")
         close = QPushButton("Done")
-        close.setObjectName("ghost")
-        close.setFixedHeight(34)
+        close.setDefault(True)
         close.clicked.connect(self.accept)
         footer.addWidget(self._disk, 1)
         footer.addWidget(close)
 
         root.addWidget(title)
         root.addWidget(subtitle)
+        root.addSpacing(6)
         root.addWidget(scroll, 1)
         root.addLayout(footer)
         self._update_disk()
@@ -235,8 +227,8 @@ class ModelDialog(QDialog):
 
     def _update_disk(self) -> None:
         self._disk.setText(
-            f"On disk: {models.human_size(models.disk_usage())} · "
-            f"Free: {models.human_size(models.free_space())}"
+            f"{models.human_size(models.disk_usage())} used, "
+            f"{models.human_size(models.free_space())} free"
         )
 
     def start_download(self, name: str) -> None:
@@ -246,7 +238,7 @@ class ModelDialog(QDialog):
         needed = models.SIZES.get(name, 0)
         if needed and models.free_space() < needed * 1.05:
             row.meta.setText(
-                f"Not enough disk space — need {models.human_size(needed)}"
+                f"Not enough disk space, needs {models.human_size(needed)}"
             )
             return
         row.set_busy(True)
@@ -291,7 +283,7 @@ class ModelDialog(QDialog):
     def _on_failed(self, name: str, message: str) -> None:
         self._finish()
         self._rows[name].set_busy(False)
-        self._rows[name].meta.setText(f"Failed · {message[:60]}")
+        self._rows[name].meta.setText(f"Failed: {message[:48]}")
 
     def _delete(self, name: str) -> None:
         if self._task is not None:
@@ -299,6 +291,10 @@ class ModelDialog(QDialog):
         models.delete(name)
         self._rows[name].refresh()
         self._update_disk()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        widgets.native_frame(self)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._task is not None:
@@ -313,13 +309,13 @@ class EditDialog(QDialog):
 
     def __init__(self, parent: QWidget, text: str) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Edit paragraph")
+        self.setWindowTitle(config.APP_NAME)
         self.setModal(True)
-        self.resize(520, 220)
+        self.resize(560, 280)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 16)
-        root.setSpacing(10)
+        root.setContentsMargins(24, 20, 24, 20)
+        root.setSpacing(14)
 
         title = QLabel("Edit paragraph")
         title.setObjectName("dialogTitle")
@@ -330,12 +326,10 @@ class EditDialog(QDialog):
         row = QHBoxLayout()
         row.addStretch(1)
         cancel = QPushButton("Cancel")
-        cancel.setObjectName("ghost")
-        cancel.setFixedHeight(34)
+        cancel.setObjectName("quiet")
         cancel.clicked.connect(self.reject)
         save = QPushButton("Save")
         save.setObjectName("primary")
-        save.setFixedHeight(34)
         save.clicked.connect(self.accept)
         row.addWidget(cancel)
         row.addWidget(save)
@@ -343,6 +337,10 @@ class EditDialog(QDialog):
         root.addWidget(title)
         root.addWidget(self.edit, 1)
         root.addLayout(row)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        widgets.native_frame(self)
 
     def value(self) -> str:
         return self.edit.toPlainText().strip()

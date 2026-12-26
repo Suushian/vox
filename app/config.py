@@ -27,8 +27,8 @@ DEFAULT_MODEL = "small"
 
 # Groups shown as sections in the model menu.
 MODEL_GROUPS: list[tuple[str, str]] = [
-    ("shenava", "Shenava — Persian"),
-    ("whisper", "Whisper — multilingual"),
+    ("shenava", "Shenava, Persian only"),
+    ("whisper", "Whisper, multilingual"),
 ]
 MODEL_GROUP = {
     "shenava-koochik": "shenava",
@@ -101,6 +101,7 @@ class Settings:
     always_on_top: bool = False
     mini_overlay: bool = False
     reduced_motion: bool = False
+    theme: str = "system"           # "system", "light" or "dark"
 
     # ---------------------------------------------------------------- storage
     @classmethod

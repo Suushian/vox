@@ -5,7 +5,7 @@ from __future__ import annotations
 import ctypes
 import sys
 
-from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPalette
+from PySide6.QtGui import QFontDatabase, QIcon
 from PySide6.QtWidgets import QApplication
 
 from app import config, theme
@@ -36,39 +36,6 @@ def _set_windows_app_id() -> None:
         pass
 
 
-def _palette() -> QPalette:
-    """Complete dark palette so native-drawn bits never fall back to light."""
-    palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor(theme.BG))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor(theme.TEXT))
-    palette.setColor(QPalette.ColorRole.Base, QColor(theme.SURFACE))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(theme.SURFACE_2))
-    palette.setColor(QPalette.ColorRole.Text, QColor(theme.TEXT))
-    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(theme.FAINT))
-    palette.setColor(QPalette.ColorRole.Button, QColor(theme.SURFACE_2))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor(theme.TEXT))
-    palette.setColor(QPalette.ColorRole.BrightText, QColor(theme.TEXT))
-    palette.setColor(QPalette.ColorRole.Link, QColor(theme.ACCENT))
-    palette.setColor(QPalette.ColorRole.LinkVisited, QColor(theme.ACCENT_LO))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(theme.ACCENT))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(theme.ACCENT_INK))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(theme.SURFACE_4))
-    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(theme.TEXT))
-    disabled = QPalette.ColorGroup.Disabled
-    palette.setColor(disabled, QPalette.ColorRole.WindowText, QColor(theme.FAINT))
-    palette.setColor(disabled, QPalette.ColorRole.Text, QColor(theme.FAINT))
-    palette.setColor(disabled, QPalette.ColorRole.ButtonText, QColor(theme.FAINT))
-    palette.setColor(disabled, QPalette.ColorRole.PlaceholderText, QColor(theme.FAINT))
-    palette.setColor(disabled, QPalette.ColorRole.Highlight, QColor(theme.ACCENT_DIM))
-    palette.setColor(disabled, QPalette.ColorRole.HighlightedText, QColor(theme.TEXT_DIM))
-    palette.setColor(QPalette.ColorRole.Light, QColor(theme.BORDER_HI))
-    palette.setColor(QPalette.ColorRole.Midlight, QColor(theme.BORDER_2))
-    palette.setColor(QPalette.ColorRole.Mid, QColor(theme.BORDER))
-    palette.setColor(QPalette.ColorRole.Dark, QColor("#050607"))
-    palette.setColor(QPalette.ColorRole.Shadow, QColor("#000000"))
-    return palette
-
-
 def main() -> int:
     install_excepthook()
     _set_windows_app_id()
@@ -80,8 +47,7 @@ def main() -> int:
     app.setOrganizationName(config.APP_NAME)
     app.setStyle("Fusion")
     _load_fonts()
-    app.setPalette(_palette())
-    app.setStyleSheet(theme.stylesheet())
+    theme.apply(app, config.Settings.load().theme)
 
     icon_path = config.asset_path("icon.png")
     if icon_path.exists():
@@ -93,8 +59,8 @@ def main() -> int:
     if screen is not None:
         available = screen.availableGeometry()
         window.resize(
-            min(1000, available.width() - 80),
-            min(720, available.height() - 80),
+            min(window.width(), available.width()),
+            min(window.height(), available.height()),
         )
     window.show()
     return app.exec()

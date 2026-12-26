@@ -28,7 +28,7 @@ The build is unsigned, so Windows SmartScreen may show a warning: **More info �
 - **Live text behaves like typing.** Partial results, finished lines, and backlogged segments are all revealed word by word, each word fading in — even when the app falls behind live audio. When the recogniser revises a word, only that span is patched; the sentence never restarts from the beginning. Finished lines warm from muted grey to full white **in place**, so the next line begins without a jump.
 - **Persian is a first-class language.** Choosing **فارسی** switches to **Shenava Koochik**, a 114M FastConformer CTC model built for Persian. It is right-aligned while typing, uses the bundled Vazirmatn typeface, and normalises Arabic-script variants and Persian punctuation.
 - **Everything is copy-ready.** Select text, copy a paragraph from its hover actions, copy the whole transcript, undo a clear, or export `.txt` / `.srt` — all in plain text.
-- **It stays out of the way.** A frameless dark window, one accent colour, a tray icon, a global hotkey, and an optional two-line always-on-top overlay.
+- **It stays out of the way.** A strictly neutral interface in light and dark, built around the text: no sidebars, no cards, one row of controls. Plus a tray icon, a global hotkey, and an optional always-on-top overlay.
 
 ## The experience
 
@@ -36,15 +36,16 @@ The build is unsigned, so Windows SmartScreen may show a warning: **More info �
 
 - **Model manager** — download, pause, resume, or delete models inside the app, with live progress, speed, ETA, free-space checks, and a Persian-recommended badge.
 - **Always-on word-by-word typing** — ~60 ms cadence while live, speeding up to ~22 ms per word when catching up on a backlog, 300 ms word fade, in-place line commits, smooth follow scrolling. Finished text is available to copy/export immediately, while the view types it in.<br>**Reduce motion** disables the typewriter reveal and shows everything instantly.
-- **Search** — `Ctrl+F` opens a find bar with match count, next/previous, and highlighted hits.
-- **Paragraph actions** — hover a finished paragraph for **Copy** and **Edit**; corrections become part of the transcript you export.
+- **Search** — `Ctrl+F` opens a find bar with match count, next/previous, and highlighted hits. `Esc` closes it.
+- **Paragraph actions** — hover a finished paragraph and **Copy** and **Edit** appear in the margin beside it; corrections become part of the transcript you export.
 - **Undo and export** — `Ctrl+Z` restores a cleared transcript; export plain text or `.srt` subtitles from the `⋯` menu.
 - **Tray and global hotkey** — `Ctrl+Alt+Space` starts/stops from any app; the tray menu mirrors it.
-- **Mini overlay** — an always-on-top two-line window for following a call while you work elsewhere.
+- **Mini overlay** — a small always-on-top window that keeps the newest words in view while you work elsewhere.
+- **Appearance** — follows the Windows light or dark setting, or stays on the one you pick in the More menu.
 - **Window memory** — position, size, maximised state, always-on-top, and overlay preference persist.
-- **Quiet motion** — window fades, menu fades, button dips, smooth search/banner expansion. **Reduce motion** disables every effect.
-- **Persistent errors** — an inline banner with **Retry**, **Details**, and **Open log**; full tracebacks go to `%APPDATA%\Vox\vox.log`.
-- **Comfort** — higher-contrast secondary text, visible focus rings, and keyboard-only operation.
+- **Quiet motion** — short menu, search, and message transitions, and nothing that moves while Vox is idle. **Reduce motion** disables every effect.
+- **Persistent errors** — an inline message with **Try again** and **Open log**; full tracebacks go to `%APPDATA%\Vox\vox.log`.
+- **Comfort** — a reading column of about 70 characters, adjustable text size, visible focus rings, and keyboard access to every control.
 
 ![Model manager](docs/preview-models.png)
 
@@ -94,7 +95,7 @@ Whisper `small` is usable for English but weak for Persian. For Farsi, use Shena
 3. Pick a model, or accept the automatic choice.
 4. Press **Start listening** and play something.
 
-The status line moves through **Idle → Preparing model → Listening**. A clock and word count sit above the transcript; the level meter confirms audio is arriving. Pausing closes the current segment and commits the line. Stopping mid-sentence keeps the live line as a final paragraph.
+The first Start shows **Preparing model** while the model loads. While Vox listens, a level meter confirms audio is arriving and a clock shows the session length; the word count sits next to the app name. Pausing closes the current segment and commits the line. Stopping mid-sentence keeps the live line as a final paragraph.
 
 ### Keyboard
 
@@ -108,9 +109,9 @@ The status line moves through **Idle → Preparing model → Listening**. A cloc
 | `Ctrl+Z` | Undo a clear |
 | `Ctrl+K` | Clear the transcript |
 | `Ctrl+=` / `Ctrl+-` | Larger / smaller text |
-| `Esc` | Stop listening |
+| `Esc` | Close search, or stop listening |
 
-Right-click the transcript for **Copy**, **Copy all**, **Select all**, and **Clear**. The `⋯` menu holds models, export, always-on-top, mini overlay, reduce motion, and the log.
+Right-click the transcript for **Copy**, **Copy all**, **Select all**, and **Clear**. The **More** menu holds models, export, always-on-top, mini overlay, reduce motion, appearance, and the log.
 
 ## Build from source
 
@@ -169,13 +170,13 @@ energy VAD ──► utterance segmentation (0.6 s pause closes a segment)
 - `app/hotkey.py` — Windows global hotkey.
 - `app/widgets.py` — window parts, level meter, search, banner, mini overlay, transcript view with incremental typing.
 - `app/window.py` — layout, state machine, shortcuts, tray, session lifecycle.
-- `app/theme.py` — palette, typography, and stylesheet.
+- `app/theme.py` — the light and dark neutral palettes, and the stylesheet.
 
 Capture, segmentation, and decoding run on their own threads and report back through queued Qt signals; the UI thread never blocks.
 
 ## Troubleshooting
 
-**“No output device found”** — Windows may not expose a loopback endpoint until an output device has been used. Play a few seconds of audio, then press refresh (⟳).
+**“No output device found”** — Windows may not expose a loopback endpoint until an output device has been used. Play a few seconds of audio, then open **Source** again; the list refreshes each time it opens.
 
 **“The speech engine could not load”** — the app was launched from inside the ZIP or a temporary folder. Extract the archive to a normal folder and run `Vox.exe` there. If it persists, check Windows Security → Protection history for a quarantined `.pyd` and add an exclusion.
 

@@ -1,0 +1,29 @@
+# Vox's native bridge to the tinyasr speech engine.
+#
+# The upstream tinyasr crate (https://github.com/dkaraush/tinyasr) ships as a
+# Rust rlib/staticlib only, so this tiny crate wraps its public Rust API behind
+# a C ABI and builds it as a shared library (vox_tinyasr.dll on Windows,
+# libvox_tinyasr.so on Linux).  app/tinyasr.py loads that library with ctypes.
+#
+# Build:  cargo build --release      (from this folder)
+#
+# The revision is pinned so the release build is reproducible.
+
+[package]
+name = "vox_tinyasr"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "vox_tinyasr"
+crate-type = ["cdylib"]
+
+[dependencies]
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "39021c5372df3d311c9968583c60331e03ab097b" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

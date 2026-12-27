@@ -19,6 +19,7 @@ from app import config, models, motion, widgets
 
 SUMMARY = {
     "shenava-koochik": "Persian only. The best choice for Persian.",
+    "tinyasr": "Telegram's compact model: ~30 MB per language pack, very fast on CPU. Downloads the pack for the chosen language.",
     "tiny": "Fastest, least accurate.",
     "base": "Fast, for light use.",
     "small": "Balanced speed and accuracy.",
@@ -34,9 +35,10 @@ class DownloadTask(QThread):
     cancelled = Signal(str)
     failed = Signal(str, str)
 
-    def __init__(self, name: str, parent=None) -> None:
+    def __init__(self, name: str, language: str | None = None, parent=None) -> None:
         super().__init__(parent)
         self.name = name
+        self.language = language
         self._cancelled = False
 
     def cancel(self) -> None:
@@ -48,12 +50,13 @@ class DownloadTask(QThread):
                 self.name,
                 lambda done, total, speed: self.progress.emit(self.name, done, total, speed),
                 lambda: self._cancelled,
+                language=self.language,
             )
         except Exception as exc:
             self.failed.emit(self.name, str(exc))
             return
         if ok:
-            self.finished_ok.emit(self.name, models.human_size(models.SIZES.get(self.name, 0)))
+            self.finished_ok.emit(self.name, models.human_size(models.size(self.name, self.language)))
         else:
             self.cancelled.emit(self.name)
 
@@ -98,9 +101,12 @@ class ModelRow(QWidget):
     delete = Signal(str)
     cancel = Signal(str)
 
-    def __init__(self, name: str, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, name: str, language: str | None = None, parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent)
         self.name = name
+        self.language = language
         self._busy = False
 
         title = QLabel(models.label(name))
@@ -157,8 +163,8 @@ class ModelRow(QWidget):
         self.setGraphicsEffect(None)
 
     def refresh(self) -> None:
-        ready = models.is_ready(self.name)
-        size = models.human_size(models.SIZES.get(self.name, 0))
+        ready = models.is_ready(self.name, self.language)
+        size = models.human_size(models.size(self.name, self.language))
         self.action.setVisible(self._busy or not ready)
         self.remove.setVisible(ready and not self._busy)
         if self._busy:
@@ -206,13 +212,19 @@ class ModelDialog(MotionDialog):
 
     ready_to_start = Signal(str)
 
-    def __init__(self, parent: QWidget, auto_model: str | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        auto_model: str | None = None,
+        language: str | None = None,
+    ) -> None:
         super().__init__(parent)
         self.resize(620, 610)
 
         self._rows: dict[str, ModelRow] = {}
         self._task: DownloadTask | None = None
         self._auto_model = auto_model
+        self._language = language
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 22, 28, 20)
@@ -236,7 +248,7 @@ class ModelDialog(MotionDialog):
                 line.setObjectName("separator")
                 line.setFixedHeight(1)
                 rows.addWidget(line)
-            row = ModelRow(name)
+            row = ModelRow(name, language)
             row.download.connect(self.start_download)
             row.cancel.connect(self.cancel_download)
             row.delete.connect(self._delete)
@@ -266,7 +278,7 @@ class ModelDialog(MotionDialog):
         root.addLayout(footer)
         self._update_disk()
 
-        if auto_model and not models.is_ready(auto_model):
+        if auto_model and not models.is_ready(auto_model, language):
             self.start_download(auto_model)
 
     def _update_disk(self) -> None:
@@ -279,14 +291,14 @@ class ModelDialog(MotionDialog):
         if self._task is not None:
             return
         row = self._rows[name]
-        needed = models.SIZES.get(name, 0)
+        needed = models.size(name, self._language)
         if needed and models.free_space() < needed * 1.05:
             row.meta.setText(
                 f"Not enough disk space, needs {models.human_size(needed)}"
             )
             return
         row.set_busy(True)
-        task = DownloadTask(name, self)
+        task = DownloadTask(name, self._language, self)
         task.progress.connect(self._on_progress)
         task.finished_ok.connect(self._on_done)
         task.cancelled.connect(self._on_cancelled)

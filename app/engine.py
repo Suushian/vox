@@ -143,6 +143,8 @@ class Engine(threading.Thread):
     def _load(self):
         if self.backend == "shenava":
             return self._load_shenava()
+        if self.backend == "tinyasr":
+            return self._load_tinyasr()
 
         from faster_whisper import WhisperModel
 
@@ -187,6 +189,12 @@ class Engine(threading.Thread):
                 continue
         raise RuntimeError(str(last_error) if last_error else "Model could not be loaded")
 
+    def _load_tinyasr(self):
+        from app.tinyasr import TinyASR
+
+        self.device = "cpu"
+        return TinyASR(self._model_name, self._language)
+
     def _load_shenava(self):
         import sherpa_onnx
 
@@ -214,25 +222,29 @@ class Engine(threading.Thread):
 
         self._on_status("ready", "")
 
-        while True:
-            job = self._next_job()
-            if job is None:
-                return
-            try:
-                text = self._transcribe(job)
-            except Exception:
-                continue
-            if self._stopping:
-                return
-            if not text:
-                continue
-            if job.kind == "partial":
-                # Skip unchanged previews so the UI thread is not woken up
-                # (and relaid out) when the decoder returns the same words.
-                if self._last_partial == (job.seg_id, text):
+        try:
+            while True:
+                job = self._next_job()
+                if job is None:
+                    return
+                try:
+                    text = self._transcribe(job)
+                except Exception:
                     continue
-                self._last_partial = (job.seg_id, text)
-            self._on_event(job.kind, job.seg_id, text, job.start)
+                if self._stopping:
+                    return
+                if not text:
+                    continue
+                if job.kind == "partial":
+                    # Skip unchanged previews so the UI thread is not woken up
+                    # (and relaid out) when the decoder returns the same words.
+                    if self._last_partial == (job.seg_id, text):
+                        continue
+                    self._last_partial = (job.seg_id, text)
+                self._on_event(job.kind, job.seg_id, text, job.start)
+        finally:
+            if self.backend == "tinyasr" and self._model is not None:
+                self._model.close()
 
     def _next_job(self) -> Job | None:
         with self._cv:
@@ -261,6 +273,9 @@ class Engine(threading.Thread):
             self._model.decode_stream(stream)
             text = _normalize_persian(_clean(getattr(stream.result, "text", "") or ""))
             return text
+
+        if self.backend == "tinyasr":
+            return self._transcribe_tinyasr(job)
 
         final = job.kind == "final"
         language = None if self._language in (None, "", "auto") else self._language
@@ -322,6 +337,37 @@ class Engine(threading.Thread):
         ):
             self._detected_language = info.language
 
+        return text
+
+    # ------------------------------------------------------------- tinyasr
+    def _transcribe_tinyasr(self, job: Job) -> str:
+        """One TinyASR full-context pass over the segment.
+
+        The model already adds punctuation and capitalization, and its own VAD
+        ignores silence, so Whisper's hallucination filters do not apply.  A
+        pack speaks fixed languages: with Auto, tinylid picks among them from
+        the audio and the choice sticks once it is confident.
+        """
+        final = job.kind == "final"
+        language = None if self._language in (None, "", "auto") else self._language
+        if language is None:
+            language = self._detected_language
+        if language is None:
+            if job.audio.size < int(SR * 0.5):
+                return ""
+            guess = self._model.detect_language(job.audio)
+            if guess is None:
+                return ""
+            language, probability = guess
+            if probability >= 0.6:
+                self._detected_language = language
+
+        text = self._model.transcribe(job.audio, language, beam=4 if final else 1)
+        if not text.strip():
+            return ""
+        text = _clean(text)
+        if language.split("-")[0].lower() == "fa":
+            text = _normalize_persian(text)
         return text
 
     # ------------------------------------------------------------------- api

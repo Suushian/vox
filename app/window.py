@@ -106,7 +106,7 @@ class MainWindow(QWidget):
         self._closing = False
         self._shown_once = False
         self._motion = motion.WindowMotion(self, rise=18)
-        self._last_whisper_model = (
+        self._last_other_model = (
             self.settings.model
             if self.settings.model != "shenava-koochik"
             else config.DEFAULT_MODEL
@@ -384,7 +384,7 @@ class MainWindow(QWidget):
         if not model:
             return
         if model != "shenava-koochik":
-            self._last_whisper_model = model
+            self._last_other_model = model
         if model != self.settings.model:
             self.settings.model = model
             self.settings.save()
@@ -412,9 +412,9 @@ class MainWindow(QWidget):
         self.settings.save()
 
         current = self._model_select.currentData()
-        if code == "fa" and current != "shenava-koochik":
-            if current and current != "shenava-koochik":
-                self._last_whisper_model = current
+        if code == "fa" and current not in ("shenava-koochik", "tinyasr"):
+            if current:
+                self._last_other_model = current
             index = self._model_select.findData("shenava-koochik")
             if index >= 0:
                 self._model_select.setCurrentIndex(index)
@@ -422,7 +422,7 @@ class MainWindow(QWidget):
                     "Shenava Koochik selected for Persian.", 3200
                 )
         elif code != "fa" and current == "shenava-koochik":
-            index = self._model_select.findData(self._last_whisper_model)
+            index = self._model_select.findData(self._last_other_model)
             if index >= 0:
                 self._model_select.setCurrentIndex(index)
 
@@ -433,6 +433,12 @@ class MainWindow(QWidget):
         if self._model_select.currentData() == "shenava-koochik":
             self._hint.setText(
                 "Shenava Koochik transcribes Persian only. Choose another language to use Whisper."
+            )
+            return
+        if self._model_select.currentData() == "tinyasr":
+            pack = config.tinyasr_pack(self.settings.language)
+            self._hint.setText(
+                f"TinyASR listens with the “{pack}” language pack (~30 MB, downloaded once)."
             )
             return
         weak = self._model_select.currentData() in ("tiny", "base", "small")
@@ -462,7 +468,7 @@ class MainWindow(QWidget):
             return
 
         model = self._model_select.currentData() or config.DEFAULT_MODEL
-        local = models.local_path(model)
+        local = models.local_path(model, self.settings.language)
         if local is None:
             self._open_models(auto_model=model, start_after=True)
             return
@@ -482,7 +488,12 @@ class MainWindow(QWidget):
         log(f"Session starting: model={model} device={device!r} language={self.settings.language}")
 
         try:
-            backend = "shenava" if model == "shenava-koochik" else "whisper"
+            if model == "shenava-koochik":
+                backend = "shenava"
+            elif model == "tinyasr":
+                backend = "tinyasr"
+            else:
+                backend = "whisper"
             language = "fa" if backend == "shenava" else self.settings.language
             self._engine = engine.Engine(
                 local_path,
@@ -960,7 +971,9 @@ class MainWindow(QWidget):
 
     # ------------------------------------------------------------------- models
     def _open_models(self, auto_model: str | None = None, start_after: bool = False) -> None:
-        dialog = dialogs.ModelDialog(self, auto_model=auto_model)
+        dialog = dialogs.ModelDialog(
+            self, auto_model=auto_model, language=self.settings.language
+        )
         if start_after:
             def start_now(name: str) -> None:
                 dialog.accept()
@@ -973,7 +986,7 @@ class MainWindow(QWidget):
 
     def _start_after_download(self, name: str) -> None:
         device = self._device_select.currentData()
-        local = models.local_path(name)
+        local = models.local_path(name, self.settings.language)
         if not device or not local:
             self._toast.show_message("Model downloaded — press Start listening.")
             return

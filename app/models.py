@@ -1,20 +1,25 @@
 """Model storage and a resumable Hugging Face downloader.
 
 Vox keeps each model in its own folder under %APPDATA%/Vox/models so it can be
-listed, resumed, or deleted without touching the HF cache internals.
+listed, resumed, or deleted without touching the HF cache internals.  TinyASR
+stores the unpacked language pack and its shared companion files (Silero VAD,
+tinypar, tinylid) together in ``models/tinyasr``.
 """
 
 from __future__ import annotations
 
+import gzip
 import shutil
 import time
 from pathlib import Path
 from typing import Callable
 
+from app import config
 from app.config import MODELS, models_dir
 
 REPOS = {
     "shenava-koochik": "Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx",
+    "tinyasr": config.TINYASR_REPO,
     "tiny": "Systran/faster-whisper-tiny",
     "base": "Systran/faster-whisper-base",
     "small": "Systran/faster-whisper-small",
@@ -26,6 +31,7 @@ REPOS = {
 # Approximate download size in bytes (used for the progress denominator).
 SIZES = {
     "shenava-koochik": 460_000_000,
+    "tinyasr": config.tinyasr_size(),
     "tiny": 78_200_000,
     "base": 147_900_000,
     "small": 486_200_000,
@@ -76,11 +82,34 @@ def model_dir(name: str) -> Path:
     return models_dir() / name
 
 
-def is_ready(name: str) -> bool:
+def tinyasr_files(language: str | None = None) -> list[tuple[str, str, int]]:
+    """(remote path, local file, gzipped size) for one TinyASR language pack."""
+    pack = config.tinyasr_pack(language)
+    files = [
+        (
+            f"models/{pack}.tzf.gz",
+            f"{pack}.tzf",
+            config.TINYASR_PACK_BYTES.get(pack, 0),
+        )
+    ]
+    files += list(config.TINYASR_SHARED)
+    return files
+
+
+def size(name: str, language: str | None = None) -> int:
+    """Approximate download size for ``name``; TinyASR depends on the language."""
+    if name == "tinyasr":
+        return config.tinyasr_size(language)
+    return SIZES.get(name, 0)
+
+
+def is_ready(name: str, language: str | None = None) -> bool:
     """True when every required file is present locally."""
     folder = model_dir(name)
     if name == "shenava-koochik":
         return (folder / "model.onnx").exists() and (folder / "tokens.txt").exists()
+    if name == "tinyasr":
+        return all((folder / local).exists() for _, local, _ in tinyasr_files(language))
     if not (folder / "model.bin").exists():
         return False
     if not (folder / "config.json").exists():
@@ -92,8 +121,10 @@ def is_ready(name: str) -> bool:
     return True
 
 
-def local_path(name: str) -> str | None:
+def local_path(name: str, language: str | None = None) -> str | None:
     """Return a loadable local directory, including older HF-cache downloads."""
+    if name == "tinyasr":
+        return str(model_dir(name)) if is_ready(name, language) else None
     if is_ready(name):
         return str(model_dir(name))
 
@@ -135,31 +166,53 @@ def disk_usage() -> int:
     return total
 
 
-def _url(repo: str, filename: str) -> str:
-    return f"https://huggingface.co/{repo}/resolve/main/{filename}?download=true"
+def _url(repo: str, filename: str, revision: str = "main") -> str:
+    return f"https://huggingface.co/{repo}/resolve/{revision}/{filename}?download=true"
+
+
+def _finish_part(part: Path, target: Path, compressed: bool) -> None:
+    """Move a finished download into place, unpacking gzip models first."""
+    if not compressed:
+        part.replace(target)
+        return
+    unpack = target.with_name(target.name + ".unpack")
+    with gzip.open(part, "rb") as source, unpack.open("wb") as handle:
+        shutil.copyfileobj(source, handle, length=1 << 20)
+    unpack.replace(target)
+    part.unlink(missing_ok=True)
+
+
+def _plan(name: str, language: str | None) -> tuple[str, str, list[tuple[str, str, int, bool]], int]:
+    """Repo, revision, files to fetch, and the expected total size of one model."""
+    if name == "tinyasr":
+        files = [(remote, local, approx, True) for remote, local, approx in tinyasr_files(language)]
+        return config.TINYASR_REPO, config.TINYASR_REVISION, files, config.tinyasr_size(language)
+    repo = REPOS.get(name)
+    if not repo:
+        raise RuntimeError(f"Unknown model: {name}")
+    files = [(filename, filename, 0, False) for filename in FILE_SETS.get(name, FILES)]
+    return repo, "main", files, SIZES.get(name, 0)
 
 
 def download(
     name: str,
     on_progress: ProgressFn | None = None,
     should_stop: StopFn | None = None,
+    language: str | None = None,
 ) -> bool:
     """Download one model, resuming any ``.part`` files.
 
     Returns True on success, False when cancelled. Raises RuntimeError on a
-    network/size error.
+    network/size error.  ``language`` selects the TinyASR pack to fetch.
     """
     # Imported lazily: startup never needs the HTTP stack until a download is
     # actually requested, which keeps idle memory and launch time lower.
     import requests
 
-    repo = REPOS.get(name)
-    if not repo:
-        raise RuntimeError(f"Unknown model: {name}")
+    repo, revision, plan, total_hint = _plan(name, language)
 
     folder = model_dir(name)
     folder.mkdir(parents=True, exist_ok=True)
-    total_hint = SIZES.get(name, 0)
 
     done_total = 0
     started = time.monotonic()
@@ -174,11 +227,11 @@ def download(
             on_progress(done_total, max(total_hint, done_total), speed)
             last_report = now
 
-    for filename in FILE_SETS.get(name, FILES):
-        target = folder / filename
-        part = folder / (filename + ".part")
+    for remote, local, approx, compressed in plan:
+        target = folder / local
+        part = folder / (Path(remote).name + ".part")
         if target.exists() and target.stat().st_size > 0:
-            done_total += target.stat().st_size
+            done_total += approx
             continue
 
         have = part.stat().st_size if part.exists() else 0
@@ -189,7 +242,7 @@ def download(
 
         try:
             response = requests.get(
-                _url(repo, filename), headers=headers, stream=True, timeout=30
+                _url(repo, remote, revision), headers=headers, stream=True, timeout=30
             )
         except requests.RequestException as exc:
             raise RuntimeError(f"Network error: {exc}") from exc
@@ -200,10 +253,10 @@ def download(
                 done_total -= have
                 continue
             if response.status_code == 416:
-                part.replace(target)
+                _finish_part(part, target, compressed)
                 continue
             if response.status_code not in (200, 206):
-                raise RuntimeError(f"HTTP {response.status_code} for {filename}")
+                raise RuntimeError(f"HTTP {response.status_code} for {remote}")
 
             append = response.status_code == 206
             if not append:
@@ -220,9 +273,9 @@ def download(
                     handle.write(chunk)
                     done_total += len(chunk)
                     report()
-        part.replace(target)
+        _finish_part(part, target, compressed)
         report(force=True)
 
-    if not is_ready(name):
+    if not is_ready(name, language):
         raise RuntimeError("Download finished but the model files are incomplete")
     return True

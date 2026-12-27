@@ -16,6 +16,7 @@ BUILD = ""
 # Model choices surfaced in the UI. Bigger = more accurate, slower.
 MODELS: list[tuple[str, str]] = [
     ("shenava-koochik", "Shenava Koochik"),
+    ("tinyasr", "TinyASR"),
     ("tiny", "Tiny"),
     ("base", "Base"),
     ("small", "Small"),
@@ -28,11 +29,76 @@ DEFAULT_MODEL = "small"
 # Groups shown as sections in the model menu.
 MODEL_GROUPS: list[tuple[str, str]] = [
     ("shenava", "Shenava, Persian only"),
+    ("tinyasr", "TinyASR, ultra-light (Telegram)"),
     ("whisper", "Whisper, multilingual"),
 ]
 MODEL_GROUP = {
     "shenava-koochik": "shenava",
+    "tinyasr": "tinyasr",
 }
+
+# Telegram's TinyASR (https://huggingface.co/TelegramMessenger/TinyASR):
+# ~30-38 MB INT4 language packs, fast on CPU.  A pack holds one or a few
+# related languages; the pack for the chosen spoken language is downloaded on
+# demand (see app/models.py).  Language codes are the app's; tinylid picks the
+# variant when the language is left on Auto.
+TINYASR_REPO = "TelegramMessenger/TinyASR"
+TINYASR_REVISION = "7a22af6ecb5b28aab96afb92be6b528b079a4d7d"
+TINYASR_DEFAULT_PACK = "en-fa"
+TINYASR_LANG_PACK: dict[str, str] = {
+    "en": "en-fa",
+    "fa": "fa",
+    "ar": "ar",
+    "es": "en-es-it-pt",
+    "fr": "fr-de",
+    "de": "fr-de",
+    "it": "en-es-it-pt",
+    "pt": "en-es-it-pt",
+    "ru": "en-ru-uk",
+    "tr": "tr-az",
+    "hi": "hi-mr-ur",
+    "zh": "zh",
+    "ja": "ja",
+    "ko": "ko",
+    "he": "he",
+    "ur": "hi-mr-ur",
+}
+# Gzipped pack sizes on Hugging Face, used for download progress and space checks.
+TINYASR_PACK_BYTES: dict[str, int] = {
+    "en-fa": 30_111_631,
+    "fa": 35_815_690,
+    "ar": 31_288_180,
+    "en-es-it-pt": 32_201_841,
+    "fr-de": 32_274_593,
+    "en-ru-uk": 33_400_935,
+    "tr-az": 31_313_496,
+    "hi-mr-ur": 31_845_582,
+    "zh": 37_248_428,
+    "ja": 38_764_152,
+    "ko": 37_771_646,
+    "he": 37_799_563,
+}
+# Shared companion files, stored next to the unpacked pack in models/tinyasr:
+# (path in the Hugging Face repo, local file name, gzipped size).
+TINYASR_SHARED: tuple[tuple[str, str, int], ...] = (
+    ("models/silero_vad.onnx.gz", "silero_vad.onnx", 1_936_861),
+    ("models/tinypar.tpar.gz", "tinypar.tpar", 714_826),
+    ("models/tinylid.bin.gz", "tinylid.bin", 3_877_996),
+)
+
+
+def tinyasr_pack(language: str | None) -> str:
+    """The TinyASR language pack that serves ``language`` (default for Auto)."""
+    return TINYASR_LANG_PACK.get((language or "").lower(), TINYASR_DEFAULT_PACK)
+
+
+def tinyasr_size(language: str | None = None) -> int:
+    """Approximate download size of TinyASR for ``language`` in bytes."""
+    pack = tinyasr_pack(language)
+    return (
+        TINYASR_PACK_BYTES.get(pack, TINYASR_PACK_BYTES[TINYASR_DEFAULT_PACK])
+        + sum(size for _, _, size in TINYASR_SHARED)
+    )
 
 # Spoken language. "auto" leaves detection to Whisper.
 LANGUAGES: list[tuple[str, str, str]] = [

@@ -27,6 +27,7 @@ The build is unsigned, so Windows SmartScreen may show a warning: **More info �
 - **It is genuinely local.** Capture, resampling, voice detection, and inference all run on your machine. No accounts, keys, telemetry, or uploads. The only network request is the one-time model download.
 - **Live text behaves like typing.** Partial results, finished lines, and backlogged segments are all revealed word by word, each word fading in — even when the app falls behind live audio. When the recogniser revises a word, only that span is patched; the sentence never restarts from the beginning. Finished lines warm from muted grey to full white **in place**, so the next line begins without a jump.
 - **Persian is a first-class language.** Choosing **فارسی** switches to **Shenava Koochik**, a 114M FastConformer CTC model built for Persian. It is right-aligned while typing, uses the bundled Vazirmatn typeface, and normalises Arabic-script variants and Persian punctuation.
+- **Telegram’s TinyASR is built in.** A third engine next to Whisper and Shenava: ~30–38 MB INT4 language packs, 75 languages, tens of times faster than real time on a laptop CPU, with punctuation, capitalization and Silero VAD included. Pick **TinyASR** in the model menu and Vox downloads just the pack for the spoken language, including a dedicated 36 MB Persian pack. On **Auto**, the bundled `tinylid` detector picks between the pack’s languages.
 - **Everything is copy-ready.** Select text, copy a paragraph from its hover actions, copy the whole transcript, undo a clear, or export `.txt` / `.srt` — all in plain text.
 - **It stays out of the way.** A strictly neutral interface in light and dark, built around the text: no sidebars, no cards, one row of controls. Plus a tray icon, a global hotkey, and an optional always-on-top overlay.
 
@@ -34,7 +35,7 @@ The build is unsigned, so Windows SmartScreen may show a warning: **More info �
 
 ![Search and live transcription](docs/preview-search.png)
 
-- **Model manager** — download, pause, resume, or delete models inside the app, with live progress, speed, ETA, free-space checks, and a Persian-recommended badge.
+- **Model manager** — download, pause, resume, or delete models inside the app, with live progress, speed, ETA, free-space checks, and a Persian-recommended badge. TinyASR shows the pack for the currently chosen language and fetches it on demand.
 - **Always-on word-by-word typing** — ~60 ms cadence while live, speeding up to ~22 ms per word when catching up on a backlog, 300 ms word fade, in-place line commits, smooth follow scrolling. Finished text is available to copy/export immediately, while the view types it in.<br>**Reduce motion** disables the typewriter reveal and shows everything instantly.
 - **Search** — `Ctrl+F` opens a find bar with match count, next/previous, and highlighted hits. `Esc` closes it.
 - **Paragraph actions** — hover a finished paragraph and **Copy** and **Edit** appear in the margin beside it; corrections become part of the transcript you export.
@@ -55,9 +56,12 @@ The language menu pins the spoken language or leaves it on **Auto**. All Whisper
 
 Selecting **فارسی** automatically selects **Shenava Koochik** under the **Shenava — Persian** section of the model menu. Switching to another language returns to the last Whisper model. Shenava is Persian-only; choosing it manually sets the language to فارسی.
 
+**TinyASR** (Telegram) lives under **TinyASR, ultra-light** in the model menu. It is one entry, but the real download is a small language pack chosen from the spoken language: `%APPDATA%\Vox\models\tinyasr` holds the unpacked `<pack>.tzf` plus three shared companions (Silero VAD, `tinypar` paragraphing, `tinylid` language detection, ~6 MB together). Choosing a language that needs another pack and pressing **Start listening** opens the model manager and downloads it. Packs are interchangeable — several can sit in the folder and TinyASR picks the one the language needs.
+
 | Model | Size | Best for | CPU (typical) |
 |---|---|---|---|
 | `shenava-koochik` | **460 MB** | **Persian**, offline, CPU-only | ~0.25 s per 10 s of audio |
+| `tinyasr` | **~37 MB** | **every menu language** (English, فارسی, العربية, …), fast on any CPU | ~40–150× real time |
 | `tiny` | 78 MB | quick notes, low-end laptops | much faster than real time |
 | `base` | 148 MB | light English use | faster than real time |
 | `small` | 486 MB | default English, balanced | roughly real time |
@@ -75,7 +79,19 @@ Persian-specific handling:
 
 ![Persian transcription, right to left](docs/preview-fa.png)
 
-Whisper `small` is usable for English but weak for Persian. For Farsi, use Shenava (default) or Whisper `large-v3`. Vox warns when Persian is paired with a small Whisper model.
+Whisper `small` is usable for English but weak for Persian. For Farsi, use Shenava (default), TinyASR’s **fa** pack, or Whisper `large-v3`. Vox warns when Persian is paired with a small Whisper model.
+
+TinyASR language packs used by Vox:
+
+| Spoken language | Pack | Spoken language | Pack |
+|---|---|---|---|
+| English / فارسی (Auto) | `en-fa` | Русский | `en-ru-uk` |
+| فارسی | `fa` | Türkçe | `tr-az` |
+| العربية | `ar` | हिन्दी / اردو | `hi-mr-ur` |
+| Español, Italiano, Português | `en-es-it-pt` | 中文 | `zh` |
+| Français, Deutsch | `fr-de` | 日本語 / 한국어 / עברית | `ja` / `ko` / `he` |
+
+TinyASR is fixed to one language per recognition: with **Auto**, `tinylid` listens to the speech and picks among the pack’s languages (English or Persian for `en-fa`), then keeps that choice for the session. Choose the spoken language explicitly to get the right pack and skip the guess.
 
 ## Requirements
 
@@ -83,8 +99,8 @@ Whisper `small` is usable for English but weak for Persian. For Farsi, use Shena
 |---|---|
 | OS | Windows 10 / 11 (x64) |
 | Portable build | ~400 MB installed, no Python required |
-| Python (source/build only) | 3.11 or 3.12 |
-| Disk for models | 460 MB (Shenava) to 3.1 GB (Large v3), downloaded on demand |
+| Python (source/build only) | 3.11 or 3.12; Rust (`cargo`) to build the TinyASR bridge |
+| Disk for models | 37 MB (TinyASR) / 460 MB (Shenava) to 3.1 GB (Large v3), downloaded on demand |
 | RAM | ~2 GB free with `small`; ~4 GB with Shenava; 5 GB+ with `large-v3` |
 | GPU | Optional. NVIDIA + cuDNN is used automatically; otherwise CPU `int8` |
 
@@ -128,13 +144,15 @@ pip install -r requirements.txt
 python run.py
 ```
 
+TinyASR needs its native bridge (`vox_tinyasr.dll`). To enable it in a source checkout, install [Rust](https://rustup.rs) and run `cargo build --release` in `native\tinyasr_bridge`; the app looks for the DLL in `native\tinyasr_bridge\target\release`. Without it every other model still works and TinyASR reports a clear error.
+
 ### Build the portable executable
 
 ```bat
 build_exe.bat
 ```
 
-This creates a virtual environment, installs dependencies and PyInstaller, and packages the app with `vox.spec`:
+This creates a virtual environment, installs dependencies and PyInstaller, builds the TinyASR Rust bridge (it needs `cargo` on `PATH` — install it from [rustup.rs](https://rustup.rs)), and packages the app with `vox.spec`. Running `pyinstaller vox.spec` without that step also works: the spec runs `cargo build --release` itself when the bridge is missing.
 
 ```
 dist\Vox\Vox.exe
@@ -144,7 +162,7 @@ Ship the **whole `dist\Vox` folder** — the runtime, Qt plugins, sherpa-onnx, C
 
 ### Build with GitHub Actions
 
-Run **Actions → Build Windows executable → Run workflow**. The workflow builds on `windows-latest`, packages `Vox-1.0.0-windows-x64.zip`, and publishes it to Releases.
+Run **Actions → Build Windows executable → Run workflow** (or push the `v1.0.0` tag). The workflow builds on `windows-latest`: PyInstaller runs `vox.spec`, which builds the TinyASR Rust bridge with the Rust toolchain preinstalled on the runner and bundles `vox_tinyasr.dll`, then the job packages `Vox-1.0.0-windows-x64.zip` and publishes it to Releases.
 
 > Models are intentionally not bundled. Vox downloads them once into `%APPDATA%\Vox\models`; after that it is fully offline. For a sealed deployment, copy the model folder there beforehand.
 
@@ -165,19 +183,23 @@ energy VAD ──► utterance segmentation (0.6 s pause closes a segment)
 
 - `app/audio.py` — device enumeration and the WASAPI loopback capture thread.
 - `app/engine.py` — VAD segmentation, the Whisper worker, and the Shenava CTC backend.
-- `app/models.py` — model storage, resumable downloads, free-space checks.
+- `app/tinyasr.py` — ctypes bridge to Telegram’s TinyASR: loads a language pack, transcribes segments, detects the spoken language with `tinylid`.
+- `app/models.py` — model storage, resumable downloads, free-space checks, TinyASR pack unpacking.
 - `app/dialogs.py` — model manager and paragraph editor.
 - `app/hotkey.py` — Windows global hotkey.
 - `app/widgets.py` — window parts, level meter, search, banner, mini overlay, transcript view with incremental typing.
 - `app/window.py` — layout, state machine, shortcuts, tray, session lifecycle.
 - `app/theme.py` — the light and dark neutral palettes, and the stylesheet.
 - `app/motion.py` — the shared animation engine and its durations and easings.
+- `native/tinyasr_bridge/` — small Rust `cdylib` around [`dkaraush/tinyasr`](https://github.com/dkaraush/tinyasr) (GPL-3.0-or-later) that exposes the C ABI `app/tinyasr.py` calls.
 
 Capture, segmentation, and decoding run on their own threads and report back through queued Qt signals; the UI thread never blocks.
 
 ## Troubleshooting
 
 **“No output device found”** — Windows may not expose a loopback endpoint until an output device has been used. Play a few seconds of audio, then open **Source** again; the list refreshes each time it opens.
+
+**“The TinyASR engine is not available in this build”** — the native bridge (`vox_tinyasr.dll`) was not built. Install Rust and run `cargo build --release` in `native\tinyasr_bridge` (or use the released build, which bundles it), then restart Vox.
 
 **“The speech engine could not load”** — the app was launched from inside the ZIP or a temporary folder. Extract the archive to a normal folder and run `Vox.exe` there. If it persists, check Windows Security → Protection history for a quarantined `.pyd` and add an exclusion.
 
@@ -198,3 +220,5 @@ Vox records only the audio your machine is already playing, converts it in memor
 ## License
 
 Application code: MIT. Bundled **Inter** and **Vazirmatn** typefaces: SIL Open Font License 1.1 (`assets/fonts/`). Whisper and Shenava model weights are downloaded separately under their own licences (Shenava Koochik is Apache-2.0).
+
+**TinyASR** is different: the library ([`dkaraush/tinyasr`](https://github.com/dkaraush/tinyasr)), the bridge in `native/tinyasr_bridge`, and the TinyASR model files are licensed **GPL-3.0-or-later**. A build that bundles `vox_tinyasr.dll` is a combined work with GPL code, so redistributing that build (and its `Vox-1.0.0-windows-x64.zip`) comes with the GPL’s source-availability obligations — this repository is public, which is the point of the upstream licence. If you need a permissively licensed build, remove the bridge; the TinyASR entry then reports that the engine is not included.

@@ -14,6 +14,7 @@ from typing import Callable, Deque
 import numpy as np
 
 from app.config import models_dir
+from app.log import log
 
 SR = 16_000
 FRAME = 480  # 30 ms
@@ -133,6 +134,7 @@ class Engine(threading.Thread):
         self._finals: Deque[Job] = collections.deque()
         self._partial: Job | None = None
         self._stopping = False
+        self._finishing = False
         self._detected_language: str | None = None
         self._last_partial: tuple[int, str] | None = None
 
@@ -229,8 +231,10 @@ class Engine(threading.Thread):
                     return
                 try:
                     text = self._transcribe(job)
-                except Exception:
-                    continue
+                except Exception as exc:
+                    log("Speech decoding failed", exc)
+                    self._on_status("error", _short_error(exc))
+                    return
                 if self._stopping:
                     return
                 if not text:
@@ -248,7 +252,7 @@ class Engine(threading.Thread):
 
     def _next_job(self) -> Job | None:
         with self._cv:
-            while not self._stopping and not self._finals and self._partial is None:
+            while not self._stopping and not self._finishing and not self._finals and self._partial is None:
                 self._cv.wait()
             if self._stopping:
                 return None
@@ -257,6 +261,8 @@ class Engine(threading.Thread):
                 if self._partial is not None and self._partial.seg_id <= job.seg_id:
                     self._partial = None
                 return job
+            if self._finishing:
+                return None
             job, self._partial = self._partial, None
             return job
 
@@ -373,21 +379,26 @@ class Engine(threading.Thread):
     # ------------------------------------------------------------------- api
     def submit_partial(self, seg_id: int, audio: np.ndarray, start: float, prompt: str) -> None:
         with self._cv:
-            if self._stopping or self._finals:
+            if self._stopping or self._finishing or self._finals:
                 return
             self._partial = Job("partial", seg_id, audio, start, prompt)
             self._cv.notify()
 
     def submit_final(self, seg_id: int, audio: np.ndarray, start: float, prompt: str) -> None:
         with self._cv:
-            if self._stopping:
+            if self._stopping or self._finishing:
                 return
             self._finals.append(Job("final", seg_id, audio, start, prompt))
-            while len(self._finals) > 5:
-                self._finals.popleft()
             if self._partial is not None and self._partial.seg_id <= seg_id:
                 self._partial = None
             self._cv.notify()
+
+    def finish(self) -> None:
+        """Drain all final jobs before exiting."""
+        with self._cv:
+            self._finishing = True
+            self._partial = None
+            self._cv.notify_all()
 
     def stop(self) -> None:
         with self._cv:
@@ -438,6 +449,15 @@ class Segmenter:
 
     def set_prompt(self, text: str) -> None:
         self._prompt = text.strip()[-220:]
+
+    def flush(self) -> None:
+        """Finalize the current utterance after capture has stopped."""
+        if self._carry.size:
+            frame = np.pad(self._carry, (0, FRAME - self._carry.size))
+            self._carry = np.zeros(0, dtype=np.float32)
+            self._process(frame)
+        if self._active:
+            self._finalize()
 
     def feed(self, samples: np.ndarray) -> None:
         if samples.size == 0:

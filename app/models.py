@@ -9,6 +9,7 @@ tinypar, tinylid) together in ``models/tinyasr``.
 from __future__ import annotations
 
 import gzip
+import re
 import shutil
 import time
 from pathlib import Path
@@ -244,6 +245,16 @@ def download(
             response = requests.get(
                 _url(repo, remote, revision), headers=headers, stream=True, timeout=30
             )
+            if response.status_code == 416 and have:
+                # The local partial may be stale. Never promote it on 416.
+                response.close()
+                part.unlink(missing_ok=True)
+                done_total -= have
+                have = 0
+                headers.pop("Range", None)
+                response = requests.get(
+                    _url(repo, remote, revision), headers=headers, stream=True, timeout=30
+                )
         except requests.RequestException as exc:
             raise RuntimeError(f"Network error: {exc}") from exc
 
@@ -252,17 +263,26 @@ def download(
                 # File is optional for this repository variant.
                 done_total -= have
                 continue
-            if response.status_code == 416:
-                _finish_part(part, target, compressed)
-                continue
             if response.status_code not in (200, 206):
                 raise RuntimeError(f"HTTP {response.status_code} for {remote}")
 
             append = response.status_code == 206
+            expected_total = None
+            if append:
+                match = re.fullmatch(
+                    r"bytes (\d+)-(\d+)/(\d+|\*)",
+                    response.headers.get("Content-Range", ""),
+                )
+                if not match or int(match[1]) != have or int(match[2]) < have:
+                    raise RuntimeError(f"Invalid resume response for {remote}")
+                if match[3] != "*":
+                    expected_total = int(match[3])
             if not append:
                 have = 0
                 done_total -= part.stat().st_size if part.exists() else 0
 
+            length = response.headers.get("Content-Length")
+            received = 0
             with part.open("ab" if append else "wb") as handle:
                 for chunk in response.iter_content(chunk_size=1 << 20):
                     if should_stop and should_stop():
@@ -271,11 +291,17 @@ def download(
                     if not chunk:
                         continue
                     handle.write(chunk)
+                    received += len(chunk)
                     done_total += len(chunk)
                     report()
+            if (length is not None and received != int(length)) or (
+                expected_total is not None and have + received != expected_total
+            ):
+                raise RuntimeError(f"Incomplete download for {remote}; resume to retry")
         _finish_part(part, target, compressed)
         report(force=True)
 
     if not is_ready(name, language):
         raise RuntimeError("Download finished but the model files are incomplete")
     return True
+

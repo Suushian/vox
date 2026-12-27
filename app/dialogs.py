@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -19,7 +19,7 @@ from app import config, models, motion, widgets
 
 SUMMARY = {
     "shenava-koochik": "Persian only. The best choice for Persian.",
-    "tinyasr": "Telegram's compact model: ~30 MB per language pack, very fast on CPU. Downloads the pack for the chosen language.",
+    "tinyasr": "Fast, compact CPU model. Downloads the selected language pack.",
     "tiny": "Fastest, least accurate.",
     "base": "Fast, for light use.",
     "small": "Balanced speed and accuracy.",
@@ -113,7 +113,11 @@ class ModelRow(QWidget):
         title.setObjectName("modelName")
         summary = QLabel(SUMMARY.get(name, ""))
         summary.setObjectName("modelMeta")
-        self.meta = widgets.RollingLabel(13, "MUTED", align_right=True)
+        summary.setWordWrap(True)
+        self.meta = QLabel()
+        self.meta.setObjectName("modelMeta")
+        self.meta.setWordWrap(True)
+        self.meta.setMinimumWidth(0)
 
         self.action = widgets.Button("Download")
         self.action.clicked.connect(self._on_action)
@@ -128,17 +132,18 @@ class ModelRow(QWidget):
         text.addWidget(title)
         text.addWidget(summary)
 
-        top = QHBoxLayout()
-        top.setSpacing(12)
-        top.addLayout(text, 1)
-        top.addWidget(self.meta)
-        top.addWidget(self.remove)
-        top.addWidget(self.action)
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        controls.addWidget(self.meta, 1)
+        controls.addWidget(self.remove)
+        controls.addWidget(self.action)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 13, 0, 13)
         layout.setSpacing(0)
-        layout.addLayout(top)
+        layout.addLayout(text)
+        layout.addSpacing(8)
+        layout.addLayout(controls)
         layout.addWidget(self.progress)
 
         self._effect: QGraphicsOpacityEffect | None = None
@@ -220,9 +225,11 @@ class ModelDialog(MotionDialog):
     ) -> None:
         super().__init__(parent)
         self.resize(620, 610)
+        self.setMinimumSize(360, 320)
 
         self._rows: dict[str, ModelRow] = {}
         self._task: DownloadTask | None = None
+        self._pending_result: int | None = None
         self._auto_model = auto_model
         self._language = language
 
@@ -318,26 +325,35 @@ class ModelDialog(MotionDialog):
         if row:
             row.set_progress(done, total, speed)
 
-    def _finish(self) -> None:
+    def _finish(self) -> bool:
         if self._task is not None:
-            self._task.wait(3000)
+            # Result signals are emitted immediately before run() returns.
+            self._task.wait()
             self._task = None
         for row in self._rows.values():
             row.action.setEnabled(True)
         self._update_disk()
+        if self._pending_result is not None:
+            result, self._pending_result = self._pending_result, None
+            QTimer.singleShot(0, lambda: self.done(result))
+            return True
+        return False
 
     def _on_done(self, name: str, _size: str) -> None:
-        self._finish()
+        if self._finish():
+            return
         self._rows[name].set_busy(False)
         if name == self._auto_model:
             self.ready_to_start.emit(name)
 
     def _on_cancelled(self, name: str) -> None:
-        self._finish()
+        if self._finish():
+            return
         self._rows[name].set_busy(False)
 
     def _on_failed(self, name: str, message: str) -> None:
-        self._finish()
+        if self._finish():
+            return
         self._rows[name].set_busy(False)
         self._rows[name].meta.setText(f"Failed: {message[:48]}")
 
@@ -354,12 +370,13 @@ class ModelDialog(MotionDialog):
             for index, row in enumerate(self._rows.values()):
                 row.enter(60 + index * 35)
 
-    def closeEvent(self, event) -> None:  # noqa: N802
+    def done(self, result: int) -> None:
         if self._task is not None:
+            self._pending_result = result
             self._task.cancel()
-            self._task.wait(3000)
-            self._task = None
-        super().closeEvent(event)
+            self._rows[self._task.name].meta.setText("Stopping…")
+            return
+        super().done(result)
 
 
 class EditDialog(MotionDialog):

@@ -94,6 +94,8 @@ class MainWindow(QWidget):
         self._engine: engine.Engine | None = None
         self._segmenter: engine.Segmenter | None = None
         self._running = False
+        self._ending = False
+        self._drain_requested = False
         self._state = "idle"
         self._started_at = 0.0
         self._devices: list[audio.Device] = []
@@ -126,6 +128,10 @@ class MainWindow(QWidget):
         self._watchdog = QTimer(self)
         self._watchdog.setInterval(1000)
         self._watchdog.timeout.connect(self._watch_session)
+
+        self._drain_timer = QTimer(self)
+        self._drain_timer.setInterval(50)
+        self._drain_timer.timeout.connect(self._poll_drain)
 
         self.setWindowTitle(config.APP_TITLE)
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
@@ -438,7 +444,7 @@ class MainWindow(QWidget):
         if self._model_select.currentData() == "tinyasr":
             pack = config.tinyasr_pack(self.settings.language)
             self._hint.setText(
-                f"TinyASR listens with the “{pack}” language pack (~30 MB, downloaded once)."
+                f"TinyASR language pack: {pack}."
             )
             return
         weak = self._model_select.currentData() in ("tiny", "base", "small")
@@ -451,11 +457,13 @@ class MainWindow(QWidget):
 
     # ----------------------------------------------------------------- session
     def _toggle(self) -> None:
+        if self._ending:
+            return
         if self._running:
             # Ignore the second click of a double-click on "Start".
             if time.monotonic() - self._started_at < 0.5:
                 return
-            self._stop_session()
+            self._finish_session()
         else:
             self._start_session()
 
@@ -525,6 +533,29 @@ class MainWindow(QWidget):
             self._stop_session(keep_status=True)
             self._set_state("error", "Could not start")
 
+    def _finish_session(self) -> None:
+        """Stop capture and drain transcription without blocking the GUI."""
+        self._ending = True
+        self._drain_requested = False
+        self._start_btn.setEnabled(False)
+        self._set_status("Finishing transcript")
+        if self._capture is not None:
+            self._capture.stop()
+        self._drain_timer.start()
+
+    def _poll_drain(self) -> None:
+        if self._capture is not None and self._capture.is_alive():
+            return
+        if not self._drain_requested:
+            self._drain_requested = True
+            if self._segmenter is not None:
+                self._segmenter.flush()
+            if self._engine is not None:
+                self._engine.finish()
+        if self._engine is not None and self._engine.is_alive():
+            return
+        self._stop_session()
+
     def _stop_session(self, keep_status: bool = False, worker_timeout: float = 0.6) -> None:
         """Stop everything and always restore the idle controls.
 
@@ -533,6 +564,8 @@ class MainWindow(QWidget):
         call fails.
         """
         was_running = self._running
+        self._drain_timer.stop()
+        self._ending = False
         self._running = False
 
         # Immediate, unconditional visual reset.
@@ -599,7 +632,7 @@ class MainWindow(QWidget):
 
     def _watch_session(self) -> None:
         """Recover if a worker thread dies without reporting an error."""
-        if not self._running:
+        if not self._running or self._ending:
             return
         if time.monotonic() - self._started_at < 4.0:
             return
@@ -641,7 +674,7 @@ class MainWindow(QWidget):
             if self._running:
                 self._set_state("starting", message or "Preparing model")
         elif state == "ready":
-            if self._running:
+            if self._running and not self._ending:
                 self._set_state("listening")
         elif state == "error":
             if not self._running:
@@ -1253,3 +1286,4 @@ def _friendly_error(message: str) -> str:
 def _elide(text: str, limit: int) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
